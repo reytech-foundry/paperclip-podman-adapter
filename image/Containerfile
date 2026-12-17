@@ -1,0 +1,114 @@
+# Containerfile — paperclip-podman-runtime
+#
+# Sandbox image for the Paperclip podman-rootless adapter (public v1.0.0).
+# Build it only through image/build.sh: that script verifies the opencode
+# tarball against image/pins.env, enforces the pinned base, and uses
+# --pull=never + --timestamp for a reproducible image. Do not `podman build`
+# this file by hand.
+#
+# Contract with the adapter:
+#   * argv[0] is /usr/local/bin/opencode (environment-plugin/src/config.js).
+#   * The adapter passes the full argv, so this image defines no ENTRYPOINT.
+#   * Root filesystem is --read-only and --network none at run; every writable
+#     path is an adapter-owned bind mount or the fixed /tmp tmpfs.
+#   * The adapter always overrides --user with the fixed serviceUid:serviceGid.
+
+ARG BASE_IMAGE=node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+FROM ${BASE_IMAGE}
+
+ARG SOURCE_DATE_EPOCH=1767225600
+ARG OPENCODE_VERSION=1.18.34
+ARG ALPINE_VERSION=3.24
+ARG APK_GIT_VERSION=2.54.1-r0
+ARG APK_CA_CERTIFICATES_VERSION=20261020-r0
+ARG APK_TAR_VERSION=1.35-r5
+
+LABEL org.opencontainers.image.title="paperclip-podman-runtime" \
+      org.opencontainers.image.description="Pinned Node 24 + opencode 1.18.34 + verified keycloak-mcp-helper sandbox runtime for the Paperclip rootless Podman environment driver" \
+      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.created="2026-01-01T00:00:00Z" \
+      org.opencontainers.image.source="https://github.com/reytech-foundry/paperclip-podman-adapter" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.base.name="node:24-alpine" \
+      org.opencontainers.image.base.digest="sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c" \
+      io.paperclip.runtime.name="paperclip-podman-runtime" \
+      io.paperclip.runtime.version="1.0.0" \
+      io.paperclip.runtime.node="24" \
+      io.paperclip.runtime.opencode="${OPENCODE_VERSION}" \
+      io.paperclip.runtime.entrypoint="/usr/local/bin/opencode" \
+      io.paperclip.runtime.mounts="/workspace,/paperclip/instructions,/paperclip/agent-files,/paperclip/state,/run/paperclip/config"
+
+# Writable home/cache/state live on the adapter's fixed-size /tmp tmpfs; config
+# is read from the read-only config mount. Nothing outside the adapter's mounts
+# and /tmp is writable at run, and the root filesystem stays read-only.
+ENV HOME=/tmp \
+    XDG_CONFIG_HOME=/run/paperclip/config \
+    XDG_DATA_HOME=/tmp/.local/share \
+    XDG_CACHE_HOME=/tmp/.cache \
+    XDG_STATE_HOME=/tmp/.local/state \
+    TMPDIR=/tmp \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+# Minimal required tools. busybox supplies /bin/sh; git and CA roots are the
+# only additions, each pinned to an exact apk version. `apk add name=version`
+# fails closed if a pin is absent from the pinned Alpine release index; the
+# alpine-release guard fails closed (printing the actual line) if the base is
+# not the pinned line. --no-cache leaves no package-manager cache in the layer.
+RUN set -eux; \
+    got="$(cat /etc/alpine-release)"; \
+    case "$got" in "${ALPINE_VERSION}."*) ;; \
+      *) printf 'base alpine-release %s != pinned %s.x\n' "$got" "$ALPINE_VERSION" >&2; exit 1 ;; \
+    esac; \
+    apk add --no-cache \
+        "git=${APK_GIT_VERSION}" \
+        "ca-certificates=${APK_CA_CERTIFICATES_VERSION}" \
+        "tar=${APK_TAR_VERSION}"; \
+    rm -rf /var/cache/apk /tmp/*; \
+    tar --version | head -1 | grep -q 'GNU tar'; \
+    : > /tmp/stock-empty-list; \
+    tar -cf /tmp/stock-empty.tar --null -T /tmp/stock-empty-list; \
+    test -s /tmp/stock-empty.tar; \
+    rm -f /tmp/stock-empty-list /tmp/stock-empty.tar
+
+# Verified opencode binary, staged into the build context by image/build.sh
+# after sha512 + sha1 verification. It is the musl x64 build for this base.
+COPY opencode /usr/local/bin/opencode
+RUN chmod 0755 /usr/local/bin/opencode \
+ && test "$(/usr/local/bin/opencode --version)" = "${OPENCODE_VERSION}"
+
+# keycloak-mcp-helper release tarball installed from the verified
+# tarball staged by image/build.sh (sha256-pinned in image/pins.env). It lives
+# only at /opt/keycloak-mcp-helper/; no vendored copy is kept in this repo.
+COPY helper/ /opt/keycloak-mcp-helper/
+RUN set -eux; \
+    test -s /opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js; \
+    chmod -R a+rX /opt/keycloak-mcp-helper; \
+    chmod 0755 /opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js; \
+    out="$(KEYCLOAK_MCP_CONFIG= node /opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js 2>&1 || true)"; \
+    printf '%s\n' "$out" | grep -q '"code":"CONFIG_MISSING"'
+
+# The five manifest mount targets must exist as directories so Podman binds a
+# directory, never a file. They are empty; the adapter replaces them at run.
+# All image content is root-owned and world-readable/executable, so the image
+# needs no passwd entry and runs under any uid the adapter passes.
+RUN mkdir -p \
+        /workspace \
+        /paperclip/instructions \
+        /paperclip/agent-files \
+        /paperclip/state \
+        /run/paperclip/config \
+ && chmod 0755 /workspace /paperclip /paperclip/instructions \
+        /paperclip/agent-files /paperclip/state /run/paperclip /run/paperclip/config \
+ && chown -R 0:0 /workspace /paperclip /run/paperclip
+
+# Default non-root user; the adapter always overrides this with the fixed
+# service uid:gid (the host service account). No file in the image is owned
+# by this uid, so the override is safe for an arbitrary uid.
+USER 1000:1000
+
+# No ENTRYPOINT: the adapter supplies argv[0] exactly. CMD is only for a
+# standalone `podman run <image>` smoke check and is replaced by the adapter.
+CMD ["/usr/local/bin/opencode", "--version"]
+
+WORKDIR /workspace
