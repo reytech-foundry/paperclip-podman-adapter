@@ -1,0 +1,267 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA or branch to build (dry run; ignored on a tag push)"
+        required: true
+        default: main
+        type: string
+      tag:
+        description: "Existing tag to build, for example v1.0.0"
+        required: true
+        type: string
+      publish:
+        description: "Publish the draft GitHub Release assets (false = dry run)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Rerun checks
+    uses: ./.github/workflows/checks.yml
+
+  package:
+    name: Build deterministic plugin archive, manifest and provenance
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+    steps:
+      - name: Check out the release source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Record the source commit
+        env:
+          REQUESTED_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          if ! [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::checked-out commit is not a full SHA: $source_sha"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_REF" =~ ^[0-9a-f]{40}$ && "$REQUESTED_REF" != "$source_sha" ]]; then
+            echo "::error::checked-out $source_sha does not match requested $REQUESTED_REF"
+            exit 1
+          fi
+          echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Validate tag, package, manifest and image agreement
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::release tag '$tag' is not a v-prefixed version"
+            exit 1
+          fi
+          version="${tag#v}"
+          package_version="$(node -p "require('./environment-plugin/package.json').version")"
+          manifest_version="$(node -p "require('./environment-plugin/plugin.manifest.json').version")"
+          lock_version="$(node -p "require('./environment-plugin/package-lock.json').version")"
+          image_version="$(sed -n 's/^IMAGE_VERSION=//p' image/pins.env | head -n1)"
+          for pair in "package:$package_version" "manifest:$manifest_version" "lock:$lock_version" "image:$image_version"; do
+            label="${pair%%:*}"; got="${pair#*:}"
+            if [ "$got" != "$version" ]; then
+              echo "::error::$label version '$got' does not match tag '$tag'"
+              exit 1
+            fi
+          done
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build the deterministic plugin archive twice
+        run: |
+          set -euo pipefail
+          OUT_DIR="$GITHUB_WORKSPACE/dist" bash environment-plugin/scripts/build-bundle.sh
+          archive="dist/paperclip-podman-environment-${VERSION}.tar.gz"
+          test -s "$archive"
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+
+      - name: Verify the actual public archive
+        run: |
+          set -euo pipefail
+          listing="$(tar -tzf "$ARCHIVE")"
+          top="$(printf '%s\n' "$listing" | cut -d/ -f1 | sort -u)"
+          if [ "$top" != "environment-plugin" ]; then
+            echo "::error::archive must have top-level environment-plugin/ only"
+            exit 1
+          fi
+          for forbidden in \
+            "authorization/" "contracts/" "evidence/" "bundle/" "sandbox-hotfixes/" \
+            "image/bridge/" "/node_modules/.bin/" "/.github/" "hotfix-" "vault.yml"; do
+            if printf '%s\n' "$listing" | grep -Fq "$forbidden"; then
+              echo "::error::archive contains forbidden path: $forbidden"
+              exit 1
+            fi
+          done
+          for required in \
+            "environment-plugin/package.json" \
+            "environment-plugin/package-lock.json" \
+            "environment-plugin/plugin.manifest.json" \
+            "environment-plugin/src/index.js" \
+            "environment-plugin/scripts/verify-worker-load.mjs" \
+            "environment-plugin/LICENSE" \
+            "environment-plugin/NOTICE"; do
+            printf '%s\n' "$listing" | grep -qx "$required" || {
+              echo "::error::archive is missing $required"
+              exit 1
+            }
+          done
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tar -xzf "$ARCHIVE" -C "$tmp"
+          node "$tmp/environment-plugin/scripts/verify-worker-load.mjs" "$tmp/environment-plugin"
+          ! test -e "$tmp/environment-plugin/hotfixes"
+
+      - name: Write release-manifest.json and SHA256SUMS
+        run: |
+          set -euo pipefail
+          node - "$ARCHIVE" dist/release-manifest.json <<'NODE'
+          const fs = require("node:fs");
+          const crypto = require("node:crypto");
+          const [archivePath, outPath] = process.argv.slice(2);
+          const pkg = JSON.parse(fs.readFileSync("environment-plugin/package.json", "utf8"));
+          const manifest = JSON.parse(fs.readFileSync("environment-plugin/plugin.manifest.json", "utf8"));
+          const lock = JSON.parse(fs.readFileSync("environment-plugin/package-lock.json", "utf8"));
+          const pins = Object.fromEntries(
+            fs.readFileSync("image/pins.env", "utf8").split("\n").map((l) => l.trim())
+              .filter((l) => l && !l.startsWith("#") && l.includes("="))
+              .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])
+          );
+          const imageLock = Object.fromEntries(
+            fs.readFileSync("image/build.lock", "utf8").split("\n").map((l) => l.trim())
+              .filter((l) => l && !l.startsWith("#") && l.includes("="))
+              .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])
+          );
+          const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+          const imageRef = imageLock.image || `${pins.IMAGE_REPO}:v${pins.IMAGE_VERSION}`;
+          const out = {
+            schemaVersion: 1,
+            plugin: {
+              name: pkg.name,
+              version: pkg.version,
+              pluginId: manifest.id,
+              driverKey: manifest.environmentDrivers[0].driverKey,
+              archive: `paperclip-podman-environment-${pkg.version}.tar.gz`,
+              archiveSha256: sha256(archivePath),
+              lockfileSha256: sha256("environment-plugin/package-lock.json"),
+            },
+            runtimeImage: {
+              repository: imageRef.replace(/:v?[^/:]+$/, "").split("@")[0],
+              reference: imageRef,
+              digest: imageLock.digest,
+              platform: imageLock.platform,
+              installedInventorySha256: imageLock.installed_inventory_sha256,
+            },
+            helper: {
+              version: imageLock.helper_version,
+              tarballSha256: imageLock.helper_tarball_sha256,
+              sourceCommit: imageLock.helper_source_commit,
+              provenanceBundleSha256: imageLock.helper_provenance_bundle_sha256,
+              provenanceIdentity: imageLock.helper_provenance_identity,
+              installedInventorySha256: imageLock.installed_helper_inventory_sha256,
+            },
+            opencode: {
+              version: imageLock.opencode_version,
+            },
+            sdk: {
+              pluginSdk: pkg.peerDependencies["@paperclipai/plugin-sdk"],
+              minimumHostVersion: manifest.minimumHostVersion,
+              devDependencies: lock.packages[""].devDependencies,
+            },
+            supportedPlatform: {
+              os: "ubuntu-24.04",
+              arch: "amd64",
+              ociPlatform: imageLock.platform,
+              runtime: "rootless Podman with crun, cgroup v2, subuid/subgid",
+            },
+            networkProfiles: ["none", "restricted_egress"],
+            sourceCommit: process.env.SOURCE_SHA,
+            sourceDateEpoch: pins.SOURCE_DATE_EPOCH,
+          };
+          fs.writeFileSync(outPath, `${JSON.stringify(out, null, 2)}\n`);
+          NODE
+          (cd dist && sha256sum "$(basename "$ARCHIVE")" release-manifest.json > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Attest build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@bd77c077858b8d561b7a36cbe48ef4cc642ca39d # v2.2.2
+        with:
+          subject-path: dist/paperclip-podman-environment-*.tar.gz
+
+      - name: Include the provenance bundle
+        if: steps.provenance.outputs.bundle-path != ''
+        run: cp "${{ steps.provenance.outputs.bundle-path }}" "dist/paperclip-podman-environment-${VERSION}.sigstore.json"
+
+      - name: Write release notes
+        env:
+          ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Draft release $RELEASE_TAG for paperclip-podman-environment."
+            echo
+            echo "- Source commit: \`$SOURCE_SHA\`"
+            echo "- Plugin version: \`$VERSION\`"
+            echo "- Archive: \`paperclip-podman-environment-$VERSION.tar.gz\` (SHA-256 in SHA256SUMS)"
+            echo "- Runtime image digest: see release-manifest.json"
+            echo "- Build provenance: $ATTESTATION_URL"
+            echo "- Workflow run: $WORKFLOW_RUN_URL"
+          } > dist/RELEASE-NOTES.md
+
+      - name: Upload the release bundle as a workflow artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ env.RELEASE_TAG }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish the draft GitHub Release without clobbering
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "::error::release $RELEASE_TAG already exists; refusing to clobber assets"
+            exit 1
+          fi
+          assets=()
+          for f in dist/*; do
+            [ "$(basename "$f")" = "RELEASE-NOTES.md" ] && continue
+            assets+=("$f")
+          done
+          gh release create "$RELEASE_TAG" "${assets[@]}" \
+            --draft \
+            --title "$RELEASE_TAG" \
+            --notes-file dist/RELEASE-NOTES.md \
+            --verify-tag

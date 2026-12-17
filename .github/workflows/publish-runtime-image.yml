@@ -1,0 +1,590 @@
+name: Publish runtime image
+
+# Human-started only. There is deliberately no push, pull_request, schedule,
+# release, tag or workflow_run trigger. The only way this runs is a person
+# pressing "Run workflow", and the `runtime-image` environment can add required
+# reviewers in repository settings for a second gate.
+on:
+  workflow_dispatch:
+    inputs:
+      git_ref:
+        description: "Full 40-character commit SHA; must equal the head of the dispatched branch/tag"
+        required: true
+        type: string
+      tag:
+        description: "Image tag to push (the registry digest is authoritative)"
+        required: true
+        type: string
+        default: "v1.0.0"
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: publish-runtime-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, push, sign, and attest
+    runs-on: ubuntu-24.04
+    environment: runtime-image
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE_REPO: ghcr.io/reytech-foundry/paperclip-podman-runtime
+      # Reviewed image tree: the workflow refuses a build if anything under
+      # image/ moves without a reviewed re-pin of this value.
+      EXPECTED_IMAGE_TREE: 52a3075cc31e46e88a6dd5d5d0d59792dbf9ebe8
+      GIT_REF: ${{ inputs.git_ref }}
+      TAG: ${{ inputs.tag }}
+
+    steps:
+      - name: Checkout the reviewed commit (depth 1)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.git_ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Assert checkout integrity (fail closed)
+        run: |
+          set -euo pipefail
+          if ! [[ "$GIT_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::git_ref must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "::error::tag contains characters that are not valid in an image tag"
+            exit 1
+          fi
+          # Bind the SLSA provenance to the commit that is actually built.
+          # actions/attest-build-provenance derives resolvedDependencies from
+          # GITHUB_SHA, so the dispatched ref head must be the built commit.
+          if [[ "${GITHUB_SHA:-}" != "$GIT_REF" ]]; then
+            echo "::error::dispatch ref head (${GITHUB_SHA:-unset}) does not equal git_ref ($GIT_REF); dispatch from a branch or tag whose head is the commit being built"
+            exit 1
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          image_tree="$(git rev-parse HEAD:image)"
+          dirty="$(git status --porcelain)"
+          echo "reviewed_head_sha=$head_sha"
+          echo "image_tree=$image_tree"
+          if [[ "$GIT_REF" != "$head_sha" ]]; then
+            echo "::error::checked-out HEAD ($head_sha) does not equal git_ref ($GIT_REF)"
+            exit 1
+          fi
+          if [[ -n "$dirty" ]]; then
+            echo "::error::working tree is not clean after checkout"
+            printf '%s\n' "$dirty"
+            exit 1
+          fi
+          if [[ "$image_tree" != "$EXPECTED_IMAGE_TREE" ]]; then
+            echo "::error::image tree $image_tree does not equal reviewed $EXPECTED_IMAGE_TREE"
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/build-evidence"
+          {
+            echo "reviewed_head_sha=$head_sha"
+            echo "image_tree=$image_tree"
+            echo "image_tree_expected=$EXPECTED_IMAGE_TREE"
+            echo "dispatch_ref=${GITHUB_REF:-unset}"
+            echo "dispatch_sha=${GITHUB_SHA:-unset}"
+            echo "built_commit=$GIT_REF"
+            echo "dispatch_commit_binding=pass"
+            echo "checkout_integrity=pass"
+          } | tee "$GITHUB_WORKSPACE/build-evidence/checkout-integrity.txt"
+
+      - name: Offline gate before any registry or builder network
+        run: |
+          set -euo pipefail
+          node --test image/offline.test.mjs 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/offline-test.txt"
+          bash image/build.sh --verify 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/offline-verify.txt"
+          echo "offline_gate=pass" \
+            | tee "$GITHUB_WORKSPACE/build-evidence/offline-gate.txt"
+
+      - name: Offline SLSA provenance verifier tests (fail closed)
+        run: |
+          set -euo pipefail
+          node --test .github/scripts/slsa-provenance.test.mjs 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/slsa-provenance-test.txt"
+          echo "slsa_provenance_tests=pass" \
+            | tee "$GITHUB_WORKSPACE/build-evidence/slsa-provenance-gate.txt"
+
+      - name: Install Podman, buildah, and skopeo
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y podman buildah skopeo
+          if ! grep -q "^${USER}:" /etc/subuid 2>/dev/null; then
+            echo "${USER}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
+            echo "${USER}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          {
+            podman info --format 'rootless={{.Host.Security.Rootless}}'
+            podman --version
+            skopeo --version
+          } | tee "$GITHUB_WORKSPACE/build-evidence/tooling.txt"
+
+      - name: Log in to ghcr.io with GITHUB_TOKEN into ephemeral and docker-config auth files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cred_dir="$RUNNER_TEMP/registry-auth"
+          mkdir -p "$cred_dir"
+          chmod 700 "$cred_dir"
+          authfile="$cred_dir/auth.json"
+          printf '%s' "$GITHUB_TOKEN" \
+            | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin --authfile "$authfile"
+          chmod 600 "$authfile"
+          cp "$authfile" "$cred_dir/config.json"
+          chmod 600 "$cred_dir/config.json"
+
+          # `actions/attest-build-provenance` resolves registry credentials via
+          # @sigstore/oci, which ignores DOCKER_CONFIG and podman's --authfile
+          # and only reads $HOME/.docker/config.json. Write the same single
+          # ghcr.io credential there (docker config.json shape) so the
+          # attestation step can find it. The token is never echoed.
+          docker_home="$HOME/.docker"
+          docker_config="$docker_home/config.json"
+          if [[ -d "$docker_home" ]]; then
+            docker_dir_created=0
+          else
+            mkdir -p "$docker_home"
+            docker_dir_created=1
+          fi
+          chmod 700 "$docker_home"
+          umask 077
+          auth_b64="$(printf '%s' "$GITHUB_ACTOR:$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$auth_b64" > "$docker_config"
+          unset auth_b64
+          chmod 600 "$docker_config"
+
+          echo "DOCKER_CONFIG=$cred_dir" >> "$GITHUB_ENV"
+          echo "AUTHFILE=$authfile" >> "$GITHUB_ENV"
+          echo "HOME_DOCKER_CONFIG=$docker_config" >> "$GITHUB_ENV"
+          echo "HOME_DOCKER_DIR_CREATED=$docker_dir_created" >> "$GITHUB_ENV"
+          echo "registry_login=ok" \
+            | tee "$GITHUB_WORKSPACE/build-evidence/registry-login.txt"
+
+      - name: Stage the pinned base image only
+        run: |
+          set -euo pipefail
+          bash image/build.sh --stage-base 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/stage-base.txt"
+
+      - name: Assert the staged base matches the reviewed pins (fail closed)
+        run: |
+          set -euo pipefail
+          # Read the flat KEY=VALUE manifest without sourcing it (AGENT_ARGV
+          # contains spaces and words that must not be executed).
+          pin() { sed -n "s/^$1=//p" image/pins.env | head -n1; }
+          base="$(pin BASE_IMAGE)"
+          alpine="$(pin ALPINE_VERSION)"
+          git_pkg="$(pin APK_GIT_PACKAGE)"
+          git_ver="$(pin APK_GIT_VERSION)"
+          ca_pkg="$(pin APK_CA_CERTIFICATES_PACKAGE)"
+          ca_ver="$(pin APK_CA_CERTIFICATES_VERSION)"
+          for v in base alpine git_pkg git_ver ca_pkg ca_ver; do
+            if [ -z "${!v:-}" ]; then
+              echo "::error::staged-base guard: image/pins.env is missing $v"
+              exit 1
+            fi
+          done
+          echo "staged_base=$base"
+          # Read-only: run the already-staged base with no network. The alpine
+          # line must equal ALPINE_VERSION and both exact apk pins must resolve
+          # in that base's own apk index; otherwise stop before the build.
+          release="$(podman run --rm --network none --pull=never "$base" cat /etc/alpine-release)"
+          echo "staged_base_alpine_release=$release"
+          case "$release" in
+            "$alpine".*) ;;
+            *)
+              echo "::error::staged-base guard: base alpine-release $release is not on the pinned ${alpine}.x line"
+              exit 1
+              ;;
+          esac
+          arch="$(podman run --rm --network none --pull=never "$base" uname -m)"
+          echo "staged_base_arch=$arch"
+          if ! podman run --rm --network none --pull=never "$base" \
+              sh -c 'apk add --simulate "$1=$2" "$3=$4"' _ "$git_pkg" "$git_ver" "$ca_pkg" "$ca_ver"; then
+            echo "::error::staged-base guard: exact apk pins ${git_pkg}=${git_ver} and ${ca_pkg}=${ca_ver} do not resolve in the staged base's apk index"
+            exit 1
+          fi
+          {
+            echo "staged_base=$base"
+            echo "staged_base_alpine_release=$release"
+            echo "staged_base_arch=$arch"
+            echo "apk_git_pin=${git_pkg}=${git_ver}"
+            echo "apk_ca_certificates_pin=${ca_pkg}=${ca_ver}"
+            echo "staged_base_guard=pass"
+          } | tee "$GITHUB_WORKSPACE/build-evidence/staged-base-guard.txt"
+
+      - name: Build the image with the reviewed script
+        run: |
+          set -euo pipefail
+          bash image/build.sh --build --tag "$TAG" 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/build.txt"
+          test -s image/build.lock
+          cp image/build.lock "$GITHUB_WORKSPACE/build-evidence/build.lock"
+
+      - name: Push the tag
+        run: |
+          set -euo pipefail
+          podman push --authfile "$AUTHFILE" "$IMAGE_REPO:$TAG" 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/push.txt"
+
+      - name: Read the immutable digest from the registry
+        run: |
+          set -euo pipefail
+          digest="$(skopeo inspect --authfile "$AUTHFILE" \
+            --format '{{.Digest}}' "docker://$IMAGE_REPO:$TAG")"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::registry digest is empty or malformed: '$digest'"
+            exit 1
+          fi
+          build_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
+          if ! [[ "$build_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::image/build.lock has no valid digest: '$build_digest'"
+            exit 1
+          fi
+          if [[ "$digest" != "$build_digest" ]]; then
+            echo "::error::registry digest $digest does not equal reviewed build.lock digest $build_digest; refusing to publish an unpinned image"
+            exit 1
+          fi
+          image_ref="$IMAGE_REPO@$digest"
+          echo "REGISTRY_DIGEST=$digest" >> "$GITHUB_ENV"
+          echo "IMAGE_REF=$image_ref" >> "$GITHUB_ENV"
+          {
+            echo "build_lock_digest=$build_digest"
+            echo "registry_digest=$digest"
+            echo "registry_digest_assertion=pass"
+            echo "image_ref=$image_ref"
+          } | tee "$GITHUB_WORKSPACE/build-evidence/registry-digest.txt"
+
+      - name: Install pinned syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+
+      - name: Generate a CycloneDX JSON SBOM for the immutable digest
+        run: |
+          set -euo pipefail
+          sbom="$GITHUB_WORKSPACE/build-evidence/paperclip-podman-runtime.cdx.json"
+          syft "$IMAGE_REF" -o cyclonedx-json > "$sbom"
+          test -s "$sbom"
+          sha="$(sha256sum "$sbom" | cut -d' ' -f1)"
+          echo "SBOM_FILE=$(basename "$sbom")" >> "$GITHUB_ENV"
+          echo "SBOM_SHA256=$sha" >> "$GITHUB_ENV"
+          {
+            echo "sbom_file=$(basename "$sbom")"
+            echo "sbom_sha256=$sha"
+          } | tee "$GITHUB_WORKSPACE/build-evidence/sbom.txt"
+
+      - name: Install pinned cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        with:
+          cosign-release: v2.5.2
+
+      - name: Sign the immutable digest with cosign keyless
+        run: |
+          set -euo pipefail
+          log="$GITHUB_WORKSPACE/build-evidence/cosign-sign.log"
+          cosign sign --yes "$IMAGE_REF" 2>&1 | tee "$log"
+          rekor_index=""
+          while IFS= read -r line; do
+            if [[ "$line" == *"tlog entry created with index:"* ]]; then
+              candidate="${line##*index: }"
+              candidate="${candidate//[!0-9]/}"
+              if [[ -n "$candidate" ]]; then
+                rekor_index="$candidate"
+              fi
+            fi
+          done < "$log"
+          if [[ -z "$rekor_index" ]]; then
+            rekor_index="not-reported"
+          fi
+          echo "REKOR_INDEX=$rekor_index" >> "$GITHUB_ENV"
+          echo "rekor_index=$rekor_index" \
+            | tee "$GITHUB_WORKSPACE/build-evidence/rekor.txt"
+
+      - name: Attest the SBOM to the immutable digest (cosign keyless)
+        run: |
+          set -euo pipefail
+          cosign attest --yes \
+            --predicate "$GITHUB_WORKSPACE/build-evidence/$SBOM_FILE" \
+            --type cyclonedx \
+            "$IMAGE_REF" 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/cosign-attest.log"
+
+      - name: Assert the registry credential is discoverable (fail closed)
+        run: |
+          set -euo pipefail
+          log="$GITHUB_WORKSPACE/build-evidence/registry-credential.txt"
+          node - "$HOME/.docker/config.json" "$DOCKER_CONFIG/config.json" > "$log" <<'NODE'
+          const fs = require('node:fs');
+          function load(p, label) {
+            if (!fs.existsSync(p)) {
+              console.error(`::error::missing ${label} at ${p}`);
+              process.exit(1);
+            }
+            let cfg;
+            try {
+              cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            } catch {
+              console.error(`::error::${label} at ${p} is not valid JSON`);
+              process.exit(1);
+            }
+            const auths = cfg && cfg.auths;
+            if (!auths || typeof auths !== 'object' || Array.isArray(auths)) {
+              console.error(`::error::${label} at ${p} has no auths object`);
+              process.exit(1);
+            }
+            if (!Object.prototype.hasOwnProperty.call(auths, 'ghcr.io')) {
+              console.error(`::error::${label} at ${p} is missing the exact auths["ghcr.io"] entry`);
+              process.exit(1);
+            }
+            const entry = auths['ghcr.io'];
+            if (!entry || typeof entry.auth !== 'string' || entry.auth.length === 0) {
+              console.error(`::error::${label} at ${p} has an empty auths["ghcr.io"].auth value`);
+              process.exit(1);
+            }
+          }
+          load(process.argv[2], 'docker config');
+          load(process.argv[3], 'ephemeral DOCKER_CONFIG');
+          console.log('registry_credential_assertion=pass');
+          NODE
+          cat "$log"
+
+      - name: Attest SLSA build provenance and push it to the registry
+        id: provenance
+        uses: actions/attest-build-provenance@bd77c077858b8d561b7a36cbe48ef4cc642ca39d # v2.2.2
+        with:
+          subject-name: ${{ env.IMAGE_REPO }}
+          subject-digest: ${{ env.REGISTRY_DIGEST }}
+          push-to-registry: true
+
+      - name: Generate the cosign SLSA v1 provenance predicate from run facts
+        env:
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          ev="$GITHUB_WORKSPACE/build-evidence"
+          predicate="$ev/slsa-provenance-v1.json"
+          node "$GITHUB_WORKSPACE/.github/scripts/slsa-provenance.mjs" build-predicate \
+            --repository "$REPOSITORY" \
+            --git-ref "$GIT_REF" \
+            --workflow-ref "$WORKFLOW_REF" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --run-url "$RUN_URL" \
+            --server-url "$SERVER_URL" \
+            --out "$predicate"
+          # Fail closed before upload: every resolvedDependencies gitCommit must
+          # equal the commit that was checked out and built.
+          node "$GITHUB_WORKSPACE/.github/scripts/slsa-provenance.mjs" assert-predicate \
+            --file "$predicate" --git-ref "$GIT_REF" \
+            | tee "$ev/provenance-predicate.txt"
+          echo "PREDICATE_FILE=$predicate" >> "$GITHUB_ENV"
+
+      - name: Attest the cosign SLSA v1 provenance (fetchable .att)
+        run: |
+          set -euo pipefail
+          # Pass the exact predicate URI, not the "slsaprovenance1" alias.
+          # cosign v2.5.2 routes the alias through in-toto-golang v0.9.0, whose
+          # BuildMetadata.InvocationID JSON tag is "invocationID" (capital D);
+          # that conversion drops the spec-correct runDetails.metadata.invocationId
+          # on re-marshal. An arbitrary URI takes cosign's custom/default
+          # statement path, which preserves the predicate JSON map verbatim.
+          # --replace drops only existing attestations whose predicateType equals
+          # this URI, so the stale malformed v1 attestation is removed while the
+          # cyclonedx (https://cyclonedx.org/bom) attestation is retained.
+          cosign attest --yes --replace --type "https://slsa.dev/provenance/v1" \
+            --predicate "$PREDICATE_FILE" "$IMAGE_REF" 2>&1 \
+            | tee "$GITHUB_WORKSPACE/build-evidence/cosign-provenance-attest.log"
+
+      - name: Verify the cosign SLSA v1 provenance attestation (fail closed)
+        run: |
+          set -euo pipefail
+          ev="$GITHUB_WORKSPACE/build-evidence"
+          att_log="$ev/provenance-verify.log"
+          # Bounded to this repository: accept the job's environment-bound OIDC
+          # subject or this exact workflow file; issuer is pinned.
+          identity_regexp="^(repo:${GITHUB_REPOSITORY}:environment:runtime-image|https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/publish-runtime-image\\.yml@)"
+          if ! timeout 180 cosign verify-attestation --type "https://slsa.dev/provenance/v1" \
+              --certificate-identity-regexp "$identity_regexp" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "$IMAGE_REF" > "$att_log" 2>&1; then
+            echo "::error::cosign SLSA provenance attestation is not attached/verifiable on $IMAGE_REF"
+            tail -n 40 "$att_log" || true
+            exit 1
+          fi
+          node "$GITHUB_WORKSPACE/.github/scripts/slsa-provenance.mjs" verify-provenance \
+            --log "$att_log" --digest "$REGISTRY_DIGEST" --git-ref "$GIT_REF" \
+            | tee "$ev/provenance-verify.txt"
+
+      - name: Verify the cyclonedx SBOM attestation (fail closed)
+        run: |
+          set -euo pipefail
+          ev="$GITHUB_WORKSPACE/build-evidence"
+          sbom_log="$ev/sbom-attestation-verify.log"
+          identity_regexp="^(repo:${GITHUB_REPOSITORY}:environment:runtime-image|https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/publish-runtime-image\\.yml@)"
+          if ! timeout 180 cosign verify-attestation --type cyclonedx \
+              --certificate-identity-regexp "$identity_regexp" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "$IMAGE_REF" > "$sbom_log" 2>&1; then
+            echo "::error::cyclonedx SBOM attestation is not attached/verifiable on $IMAGE_REF"
+            tail -n 40 "$sbom_log" || true
+            exit 1
+          fi
+          node "$GITHUB_WORKSPACE/.github/scripts/slsa-provenance.mjs" verify-sbom \
+            --log "$sbom_log" --digest "$REGISTRY_DIGEST" \
+            | tee "$ev/sbom-attestation-check.txt"
+
+      - name: Write sanitized evidence
+        env:
+          ATTESTATION_ID: ${{ steps.provenance.outputs.attestation-id }}
+          ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
+          CERT_SUBJECT: repo:${{ github.repository }}:environment:runtime-image
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          ev="$GITHUB_WORKSPACE/build-evidence"
+          reviewed_head_sha="$(git rev-parse HEAD)"
+          image_tree="$(git rev-parse HEAD:image)"
+          build_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
+          inventory_sha="$(sed -n 's/^installed_inventory_sha256=//p' image/build.lock | head -n1)"
+          # Read the verification results back from the files the verify steps
+          # teed. The checks are only marked "pass" if the verified output said
+          # so, and the predicate type is the one the verifier actually matched.
+          provenance_attestation_check="$(sed -n 's/^provenance_attestation_check=//p' "$ev/provenance-verify.txt" | tail -n1)"
+          provenance_predicate_type="$(sed -n 's/^provenance_predicate_type=//p' "$ev/provenance-verify.txt" | tail -n1)"
+          provenance_git_commit="$(sed -n 's/^provenance_git_commit=//p' "$ev/provenance-verify.txt" | tail -n1)"
+          provenance_git_commit_assertion="$(sed -n 's/^provenance_git_commit_assertion=//p' "$ev/provenance-verify.txt" | tail -n1)"
+          sbom_attestation_check="$(sed -n 's/^sbom_attestation_check=//p' "$ev/sbom-attestation-check.txt" | tail -n1)"
+          if [[ "$provenance_attestation_check" != "pass" \
+             || "$sbom_attestation_check" != "pass" \
+             || "$provenance_git_commit_assertion" != "pass" ]]; then
+            echo "::error::provenance or SBOM verification output did not report pass; refusing to write pass evidence"
+            exit 1
+          fi
+          if [[ "$provenance_predicate_type" != "https://slsa.dev/provenance/v1" ]]; then
+            echo "::error::verified provenance predicate type '$provenance_predicate_type' is not https://slsa.dev/provenance/v1"
+            exit 1
+          fi
+          if [[ "$provenance_git_commit" != "$GIT_REF" ]]; then
+            echo "::error::verified provenance gitCommit '$provenance_git_commit' does not equal built commit $GIT_REF"
+            exit 1
+          fi
+          {
+            echo "runtime_image_publication_evidence=v1"
+            echo "workflow_run_url=$WORKFLOW_RUN_URL"
+            echo "reviewed_head_sha=$reviewed_head_sha"
+            echo "image_tree=$image_tree"
+            echo "image_tree_expected=$EXPECTED_IMAGE_TREE"
+            echo "image_tree_assertion=pass"
+            echo "offline_gate=pass"
+            echo "offline_test_log=offline-test.txt"
+            echo "offline_verify_log=offline-verify.txt"
+            echo "staged_base_guard=pass"
+            echo "staged_base_guard_log=staged-base-guard.txt"
+            echo "build_lock_digest=$build_digest"
+            echo "build_inventory_sha256=$inventory_sha"
+            echo "registry_digest=$REGISTRY_DIGEST"
+            echo "image_ref=$IMAGE_REF"
+            echo "sbom_file=$SBOM_FILE"
+            echo "sbom_sha256=$SBOM_SHA256"
+            echo "cosign_identity=$WORKFLOW_REF"
+            echo "cosign_certificate_subject=$CERT_SUBJECT"
+            echo "cosign_oidc_issuer=$OIDC_ISSUER"
+            echo "rekor_index=$REKOR_INDEX"
+            echo "provenance_attestation_result=success"
+            echo "provenance_attestation_id=$ATTESTATION_ID"
+            echo "provenance_attestation_url=$ATTESTATION_URL"
+            echo "provenance_push_to_registry=true"
+            echo "dispatch_ref=${GITHUB_REF:-unset}"
+            echo "dispatch_sha=${GITHUB_SHA:-unset}"
+            echo "built_commit=$GIT_REF"
+            echo "provenance_predicate_type=$provenance_predicate_type"
+            echo "provenance_verify_type=https://slsa.dev/provenance/v1"
+            echo "provenance_git_commit=$provenance_git_commit"
+            echo "provenance_git_commit_assertion=$provenance_git_commit_assertion"
+            echo "provenance_attestation_check=$provenance_attestation_check"
+            echo "sbom_attestation_check=$sbom_attestation_check"
+            echo "slsa_provenance_tests=pass"
+            echo "slsa_provenance_test_log=slsa-provenance-test.txt"
+            echo "provenance_predicate_file=slsa-provenance-v1.json"
+            echo "provenance_predicate_log=provenance-predicate.txt"
+            echo "provenance_verify_log=provenance-verify.log"
+            echo "sbom_attestation_verify_log=sbom-attestation-verify.log"
+            echo "stage_base_log=stage-base.txt"
+            echo "build_log=build.txt"
+            echo "push_log=push.txt"
+            echo "cosign_sign_log=cosign-sign.log"
+            echo "cosign_attest_log=cosign-attest.log"
+            echo "cosign_provenance_attest_log=cosign-provenance-attest.log"
+          } | tee "$ev/evidence.txt"
+          node - "$ev/evidence.txt" "$ev/evidence.json" <<'NODE'
+          const fs = require('node:fs');
+          const [input, output] = process.argv.slice(2);
+          const out = {};
+          for (const line of fs.readFileSync(input, 'utf8').trim().split('\n')) {
+            const eq = line.indexOf('=');
+            if (eq > 0) out[line.slice(0, eq)] = line.slice(eq + 1);
+          }
+          fs.writeFileSync(output, `${JSON.stringify(out, null, 2)}\n`);
+          NODE
+          {
+            echo '## Runtime image publication evidence'
+            echo ''
+            echo '```'
+            cat "$ev/evidence.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the sanitized evidence artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runtime-image-publication-evidence
+          path: build-evidence
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Remove the ephemeral registry credentials
+        if: always()
+        run: |
+          set -uo pipefail
+          cred_dir="$RUNNER_TEMP/registry-auth"
+          if [[ -n "${AUTHFILE:-}" && -f "${AUTHFILE:-}" ]]; then
+            if ! podman logout --authfile "$AUTHFILE" ghcr.io >/dev/null 2>&1; then
+              echo "podman logout returned non-zero; deleting the ephemeral auth file anyway"
+            fi
+          fi
+          rm -rf "$cred_dir"
+          docker_config="${HOME_DOCKER_CONFIG:-$HOME/.docker/config.json}"
+          if [[ -f "$docker_config" ]]; then
+            rm -f "$docker_config"
+            echo "removed_home_docker_config=$docker_config"
+          fi
+          if [[ "${HOME_DOCKER_DIR_CREATED:-0}" == "1" ]]; then
+            rmdir "$HOME/.docker" 2>/dev/null || true
+          fi
+          echo "registry_credential_cleanup=done"

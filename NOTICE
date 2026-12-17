@@ -1,0 +1,24 @@
+# NOTICE
+
+Paperclip Podman Environment
+Copyright (c) 2026 Paperclip Podman Environment Contributors
+
+This repository is an independent environment plugin and runtime image. It is
+not published under the upstream `@paperclipai` npm scope.
+
+## Runtime image components
+
+The runtime image (`ghcr.io/reytech-foundry/paperclip-podman-runtime`) contains
+or is built from:
+
+- Node.js 24 Alpine base image (MIT and other licenses; see the base image).
+- Alpine Linux packages pinned in `image/pins.env`, including GNU tar, git and
+  ca-certificates.
+- OpenCode CLI (`opencode-linux-x64-musl` 1.18.34), distributed under its own
+  upstream license.
+- keycloak-mcp-helper 1.0.0, installed from its separately verified canonical
+  release candidate at `/opt/keycloak-mcp-helper/`; see that project's LICENSE.
+
+The plugin's runtime dependency closure is pinned by
+`environment-plugin/package-lock.json` (`@paperclipai/plugin-sdk`,
+`@paperclipai/shared`, `zod`, `three`). Each package retains its own license.
