@@ -1,0 +1,2 @@
+Error: no matching attestations found
+verification failed for ghcr.io/reytech-foundry/paperclip-podman-runtime@sha256:4baaae9d97bed85e5bb0d83726de699b1272e239e734a9710e7728715fa04e5a
