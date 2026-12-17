@@ -1,0 +1,34 @@
+{
+  "name": "paperclip-podman-environment",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Paperclip environment plugin for per-run rootless Podman sandboxes.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "main": "./src/index.js",
+  "paperclipPlugin": {
+    "manifest": "./src/manifest.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./manifest": "./src/manifest.js",
+    "./config": "./src/config.js",
+    "./podman": "./src/podman.js"
+  },
+  "files": [
+    "src",
+    "plugin.manifest.json"
+  ],
+  "peerDependencies": {
+    "@paperclipai/plugin-sdk": "2026.1214.0"
+  },
+  "devDependencies": {
+    "@paperclipai/shared": "2026.1214.0"
+  },
+  "scripts": {
+    "test": "node --import ./test/support/register-sdk.mjs --test test/*.test.ts"
+  }
+}
