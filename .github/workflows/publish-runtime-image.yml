@@ -257,6 +257,8 @@ jobs:
 
       - name: Sign the immutable image digest with the adapter key
         if: ${{ !inputs.dry_run }}
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           set -euo pipefail
           test -s "$COSIGN_KEY_FILE"
@@ -266,6 +268,8 @@ jobs:
 
       - name: Attest and verify the CycloneDX SBOM on the immutable digest
         if: ${{ !inputs.dry_run }}
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           set -euo pipefail
           sbom_log="$RUNNER_TEMP/sbom-attestation-verify.log"
@@ -299,6 +303,8 @@ jobs:
 
       - name: Attest the cosign SLSA v1 provenance
         if: ${{ !inputs.dry_run }}
+        env:
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           set -euo pipefail
           "$COSIGN_BIN" attest --yes --replace --key "$COSIGN_KEY_FILE" --tlog-upload=false \

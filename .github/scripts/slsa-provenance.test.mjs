@@ -269,6 +269,26 @@ test("workflow verifies the exact SLSA v1 predicate URI, not the alias", () => {
   );
 });
 
+test("workflow key-based signing steps receive the protected key password", () => {
+  for (const name of [
+    "Sign the immutable image digest with the adapter key",
+    "Attest and verify the CycloneDX SBOM on the immutable digest",
+    "Attest the cosign SLSA v1 provenance",
+  ]) {
+    const step = workflowStep(name);
+    assert.match(
+      step,
+      /--key\s+"?\$COSIGN_KEY_FILE"?/,
+      `${name} must sign with the materialized adapter key`,
+    );
+    assert.match(
+      step,
+      /env:[\s\S]*COSIGN_PASSWORD:\s*\$\{\{\s*secrets\.COSIGN_PASSWORD\s*\}\}/,
+      `${name} must receive COSIGN_PASSWORD in its own environment; env vars do not persist across workflow steps`,
+    );
+  }
+});
+
 test("workflow scans the immutable digest with supported syft options", () => {
   const step = workflowStep("Generate CycloneDX JSON SBOM for the immutable digest");
   assert.match(
