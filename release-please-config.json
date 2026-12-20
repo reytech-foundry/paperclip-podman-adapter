@@ -1,0 +1,40 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "initial-version": "1.0.0",
+  "draft": true,
+  "force-tag-creation": true,
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "changelog-sections": [
+    { "type": "feat", "section": "Features", "hidden": false },
+    { "type": "fix", "section": "Bug Fixes", "hidden": false },
+    { "type": "perf", "section": "Performance Improvements", "hidden": false },
+    { "type": "revert", "section": "Reverts", "hidden": false },
+    { "type": "docs", "section": "Documentation", "hidden": false },
+    { "type": "refactor", "section": "Code Refactoring", "hidden": false },
+    { "type": "test", "section": "Tests", "hidden": false },
+    { "type": "build", "section": "Build System", "hidden": false },
+    { "type": "ci", "section": "Continuous Integration", "hidden": false },
+    { "type": "chore", "section": "Miscellaneous Chores", "hidden": false }
+  ],
+  "packages": {
+    ".": {
+      "package-name": "paperclip-podman-environment",
+      "changelog-path": "CHANGELOG.md",
+      "initial-version": "1.0.0",
+      "draft": true,
+      "force-tag-creation": true,
+      "include-component-in-tag": false,
+      "include-v-in-tag": true,
+      "extra-files": [
+        { "type": "json", "path": "environment-plugin/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "environment-plugin/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "environment-plugin/package-lock.json", "jsonpath": "$['packages'][''].version" },
+        { "type": "json", "path": "environment-plugin/plugin.manifest.json", "jsonpath": "$.version" },
+        { "type": "generic", "path": "image/pins.env" },
+        { "type": "generic", "path": "image/build.lock" }
+      ]
+    }
+  }
+}
