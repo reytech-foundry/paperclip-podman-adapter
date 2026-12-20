@@ -951,7 +951,7 @@ export function verifyHelperRelease({
   const inventory = computeHelperInventoryHash(join(directory, tarball));
   const tarballSha = sha256File(join(directory, tarball));
   const sourceSha256 = sha256File(join(directory, source));
-  const bundleSha = sha256File(join(directory, "bundle"));
+  const bundleSha = sha256File(join(directory, bundle));
   const notesSha = sha256File(join(directory, "RELEASE-NOTES.md"));
   const sumsSha = sha256File(join(directory, "SHA256SUMS"));
   return {
