@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.3](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.2...v1.0.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **release:** decouple helper promotion from adapter release version ([8e2c49d](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/8e2c49d667586cb4d650bbc8357e08772fbdd24c))
+* **release:** decouple helper promotion from adapter release version ([8e2454c](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/8e2454c9ce56afc71a2eb450856506f806ac5cd6))
+
 ## [1.0.2](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.1...v1.0.2) (2026-12-20)
 
 
