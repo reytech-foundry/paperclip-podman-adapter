@@ -203,8 +203,14 @@ jobs:
           set -euo pipefail
           helper_tarball="$ASSETS_DIR/keycloak-mcp-helper-${VERSION}.tgz"
           test -s "$helper_tarball"
+          adapter_version="$(sed -n 's/^IMAGE_VERSION=//p' image/pins.env | head -n1)"
+          if ! [[ "$adapter_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::adapter IMAGE_VERSION is not a plain X.Y.Z version: $adapter_version"
+            exit 1
+          fi
+          adapter_tag="v${adapter_version}"
           bash image/build.sh --stage-base
-          HELPER_TARBALL_FILE="$helper_tarball" bash image/build.sh --build --tag "v${VERSION}"
+          HELPER_TARBALL_FILE="$helper_tarball" bash image/build.sh --build --tag "$adapter_tag"
           after_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
           if ! [[ "$after_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::rebuilt image has no valid digest: $after_digest"
@@ -213,8 +219,8 @@ jobs:
           bash image/build.sh --pin-profile "$after_digest"
           node .github/scripts/release-tools.mjs assert-state \
             --repo-root . \
-            --version "$VERSION" \
-            --tag "v${VERSION}" \
+            --version "$adapter_version" \
+            --tag "$adapter_tag" \
             --source-sha "$(git rev-parse HEAD)" \
             --short-sha "$(git rev-parse --short=12 HEAD)"
           python3 - <<'PY'
