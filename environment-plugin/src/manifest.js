@@ -12,7 +12,7 @@ export const manifest = Object.freeze({
   id: "paperclip.podman-environment",
   apiVersion: 1,
   // x-release-please-start-version
-  version: "1.0.3",
+  version: "1.0.4",
   // x-release-please-end
   displayName: "Paperclip rootless Podman sandbox",
   description:
