@@ -233,10 +233,14 @@ function workflowStep(name) {
 
 test("workflow attests the exact SLSA v1 predicate URI with --replace", () => {
   const step = workflowStep("Attest the cosign SLSA v1 provenance");
-  assert.ok(step.includes("cosign attest"), "attest step does not run cosign attest");
   assert.match(
     step,
-    /cosign attest[^\n]*--replace/,
+    /(?:\$COSIGN_BIN"?|cosign)\s+attest/,
+    "attest step does not run cosign attest",
+  );
+  assert.match(
+    step,
+    /(?:\$COSIGN_BIN"?|cosign)\s+attest[\s\S]*--replace/,
     "attest step must pass --replace so the stale malformed v1 attestation is removed",
   );
   assert.match(
@@ -255,7 +259,7 @@ test("workflow verifies the exact SLSA v1 predicate URI, not the alias", () => {
   const step = workflowStep("Verify the cosign SLSA v1 provenance attestation");
   assert.match(
     step,
-    /cosign verify-attestation[^\n]*--type\s+"?https:\/\/slsa\.dev\/provenance\/v1"?/,
+    /(?:\$COSIGN_BIN"?|cosign)\s+verify-attestation[\s\S]*--type\s+"?https:\/\/slsa\.dev\/provenance\/v1"?/,
     "verify step must select the exact https://slsa.dev/provenance/v1 predicate URI",
   );
   assert.doesNotMatch(
