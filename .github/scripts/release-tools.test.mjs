@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   CHECKSUM_ORDER,
   assetNames,
@@ -80,4 +83,18 @@ test("shortShaOf requires a full lowercase commit and returns twelve hex charact
   assert.equal(shortShaOf("a".repeat(40)), "a".repeat(12));
   assert.throws(() => shortShaOf("main"), /full 40-character SHA/);
   assert.throws(() => shortShaOf("A".repeat(40)), /full 40-character SHA/);
+});
+
+test("helper promotion App token requests scoped permissions including cross-repo attestations read", () => {
+  const workflow = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../workflows/promote-helper-release.yml"),
+    "utf8",
+  );
+  const start = workflow.indexOf("- name: Mint scoped App token for helper release reads and adapter PR updates");
+  assert.notEqual(start, -1, "promotion App token step not found");
+  const step = workflow.slice(start, workflow.indexOf("\n      - name: ", start + 1));
+  assert.match(step, /permission-contents:\s*write/);
+  assert.match(step, /permission-pull-requests:\s*write/);
+  assert.match(step, /permission-attestations:\s*read/);
+  assert.match(workflow, /GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token\s*\}\}/);
 });
