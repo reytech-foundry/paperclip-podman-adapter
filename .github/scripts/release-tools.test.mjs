@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CHECKSUM_ORDER,
   TRACKED_HELPER_KEY_SHA256,
+  assertExactAssets,
   assertReleaseState,
   assetNames,
   checksumEntryNames,
@@ -14,6 +15,7 @@ import {
   parseChecksumLines,
   selectDraftRelease,
   shortShaOf,
+  writeReleaseNotes,
 } from "./release-tools.mjs";
 
 test("adapter release has exactly seven named assets and four checksum entries in order", () => {
@@ -118,6 +120,67 @@ test("release job warms the npm cache from the lockfile before offline plugin pa
   const warmStep = releaseJob.slice(warmStart, packageStart);
   assert.match(warmStep, /working-directory:\s*environment-plugin/);
   assert.match(warmStep, /npm ci --ignore-scripts --no-audit --no-fund/);
+});
+
+test("release notes are written outside the exact seven-asset directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "adapter-release-notes-"));
+  try {
+    const outDir = join(root, "release-work/out");
+    const notesFile = join(root, "release-work/RELEASE-NOTES.md");
+    mkdirSync(outDir, { recursive: true });
+    for (const [index, name] of expectedAssetNames("1.0.0", "aaaaaaaaaaaa").entries()) {
+      writeFileSync(join(outDir, name), `asset-${index}\n`, "utf8");
+    }
+    const digest = `sha256:${"1".repeat(64)}`;
+    const args = {
+      outDir,
+      notesFile,
+      baseBody: "## 1.0.0 (2026-12-20)\n\nRelease notes.",
+      version: "1.0.0",
+      shortSha: "aaaaaaaaaaaa",
+      sourceSha: "a".repeat(40),
+      nodeVersion: "v24.22.3",
+      repo: "reytech-foundry/paperclip-podman-adapter",
+      tag: "v1.0.0",
+      workflowRunUrl: "https://github.com/reytech-foundry/paperclip-podman-adapter/actions/runs/1",
+      imageWorkflowRunUrl: "https://github.com/reytech-foundry/paperclip-podman-adapter/actions/runs/1",
+      attestationUrl: "https://github.com/reytech-foundry/paperclip-podman-adapter/attestations/1",
+      imageDigest: digest,
+      imageRef: `ghcr.io/reytech-foundry/paperclip-podman-runtime@${digest}`,
+      imageSbomSha256: "2".repeat(64),
+      adapterKeyFingerprint: "3".repeat(64),
+      helperKeyFingerprint: TRACKED_HELPER_KEY_SHA256,
+    };
+    const content = writeReleaseNotes(args);
+    assert.match(content, /## Release automation metadata/);
+    assert.match(content, /### Asset digests/);
+    assert.match(content, /not an uploaded release asset/);
+    assert.ok(readFileSync(notesFile, "utf8").includes("## Release automation metadata"));
+    assert.equal(readdirSync(outDir).length, 7);
+    assert.ok(!readdirSync(outDir).includes("RELEASE-NOTES.md"));
+    assert.equal(assertExactAssets(outDir, "1.0.0", "aaaaaaaaaaaa").length, 7);
+    assert.throws(
+      () => writeReleaseNotes({ ...args, notesFile: join(outDir, "RELEASE-NOTES.md") }),
+      /asset directory mismatch/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release workflow keeps draft notes outside the seven-asset upload set", () => {
+  const workflow = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../workflows/release.yml"),
+    "utf8",
+  );
+  assert.doesNotMatch(workflow, /release-work\/out\/RELEASE-NOTES\.md/);
+  const notesFileArgs = workflow.match(/--notes-file "\$RUNNER_TEMP\/release-work\/RELEASE-NOTES\.md"/g) ?? [];
+  assert.ok(notesFileArgs.length >= 4, "notes creation, both verifications and draft edit must use the external notes file");
+  const uploadStart = workflow.indexOf("- name: Upload the exact seven-asset set to the existing draft");
+  assert.notEqual(uploadStart, -1, "upload step not found");
+  const uploadEnd = workflow.indexOf("\n      - name: ", uploadStart + 1);
+  const uploadStep = workflow.slice(uploadStart, uploadEnd === -1 ? undefined : uploadEnd);
+  assert.doesNotMatch(uploadStep, /RELEASE-NOTES\.md/);
 });
 
 test("release state reads the version field from package manifests and lockfile", () => {
