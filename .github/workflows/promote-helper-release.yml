@@ -1,0 +1,303 @@
+name: Promote helper release
+
+on:
+  repository_dispatch:
+    types:
+      - helper-release-published
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published helper release tag (vX.Y.Z); empty selects the latest published release"
+        required: false
+        default: ""
+        type: string
+      allow_draft:
+        description: "Manual initial-staging only: resolve the verified unpublished draft instead of a published release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-helper-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Verify helper release and open or update one helper-sync PR
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Validate dispatch payload and determine source tag
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_REPO: ${{ github.event.client_payload.source_repository }}
+          DISPATCH_TAG: ${{ github.event.client_payload.tag }}
+          INPUT_TAG: ${{ inputs.tag }}
+          ALLOW_DRAFT: ${{ inputs.allow_draft }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            if [ "$DISPATCH_REPO" != "reytech-foundry/keycloak-mcp-helper" ]; then
+              echo "::error::unexpected dispatch source repository: $DISPATCH_REPO"
+              exit 1
+            fi
+            if ! [[ "$DISPATCH_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::dispatch tag is not a plain vX.Y.Z version: $DISPATCH_TAG"
+              exit 1
+            fi
+            echo "TAG=$DISPATCH_TAG" >> "$GITHUB_OUTPUT"
+            echo "ALLOW_DRAFT=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            allow_draft="$(printf '%s' "$ALLOW_DRAFT" | tr '[:upper:]' '[:lower:]')"
+            if [ "$allow_draft" = "true" ]; then
+              if [ -z "$INPUT_TAG" ]; then
+                echo "::error::allow_draft requires an explicit helper tag"
+                exit 1
+              fi
+              echo "ALLOW_DRAFT=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "ALLOW_DRAFT=false" >> "$GITHUB_OUTPUT"
+            fi
+            if [ -n "$INPUT_TAG" ]; then
+              if ! [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::manual tag is not a plain vX.Y.Z version: $INPUT_TAG"
+                exit 1
+              fi
+              echo "TAG=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+            else
+              echo "TAG=" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "TAG=" >> "$GITHUB_OUTPUT"
+            echo "ALLOW_DRAFT=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint scoped App token for helper release reads and adapter PR updates
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            keycloak-mcp-helper
+            paperclip-podman-adapter
+
+      - name: Check out adapter main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Install pinned Cosign v2.5.2
+        run: |
+          set -euo pipefail
+          cosign_path="$RUNNER_TEMP/cosign"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$cosign_path" \
+            https://github.com/sigstore/cosign/releases/download/v2.5.2/cosign-linux-amd64
+          printf '%s  %s\n' \
+            "bcfeae05557a9f313ee4392d2f335d0ff69ebbfd232019e3736fb04999fe1734" \
+            "$cosign_path" | sha256sum -c -
+          chmod 0755 "$cosign_path"
+          echo "COSIGN_BIN=$cosign_path" >> "$GITHUB_ENV"
+
+      - name: Resolve and validate the helper release independently
+        id: release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REQUESTED_TAG: ${{ steps.select.outputs.TAG }}
+          ALLOW_DRAFT: ${{ steps.select.outputs.ALLOW_DRAFT }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/helper-promotion"
+          mkdir -p "$work"
+          gh api "repos/reytech-foundry/keycloak-mcp-helper/releases?per_page=100" > "$work/releases.json"
+          tag="$REQUESTED_TAG"
+          if [ -z "$tag" ]; then
+            tag="$(jq -r '[.[] | select((.draft | not) and (.prerelease | not) and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")))] | sort_by(.published_at) | last | .tag_name // empty' "$work/releases.json")"
+            if [ -z "$tag" ]; then
+              echo "::error::no published helper release is available for reconciliation"
+              exit 1
+            fi
+          fi
+          node .github/scripts/release-tools.mjs check-helper-release-selection \
+            --releases "$work/releases.json" --tag "$tag" --allow-draft "$ALLOW_DRAFT" \
+            --out "$work/selected.json"
+          commit="$(gh api "repos/reytech-foundry/keycloak-mcp-helper/git/ref/tags/$tag" --jq '.object.sha')"
+          object_type="$(gh api "repos/reytech-foundry/keycloak-mcp-helper/git/ref/tags/$tag" --jq '.object.type')"
+          if [ "$object_type" = "tag" ]; then
+            commit="$(gh api "repos/reytech-foundry/keycloak-mcp-helper/git/tags/${commit}" --jq '.object.sha')"
+          fi
+          if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::could not resolve helper tag $tag to a commit"
+            exit 1
+          fi
+          version="${tag#v}"
+          src_dir="$work/assets"
+          mkdir -p "$src_dir"
+          gh release download "$tag" \
+            --repo reytech-foundry/keycloak-mcp-helper \
+            --dir "$src_dir" --pattern "*"
+          node .github/scripts/release-tools.mjs verify-helper-release \
+            --repo-root . \
+            --dir "$src_dir" \
+            --repo reytech-foundry/keycloak-mcp-helper \
+            --tag "$tag" \
+            --version "$version" \
+            --source-sha "$commit" \
+            --out "$work/verified.json"
+          {
+            echo "TAG=$tag"
+            echo "VERSION=$version"
+            echo "COMMIT=$commit"
+            echo "ASSETS_DIR=$src_dir"
+            echo "WORK=$work"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Record before state and update pins.env from the verified helper
+        env:
+          WORK: ${{ steps.release.outputs.WORK }}
+        run: |
+          set -euo pipefail
+          cp image/pins.env "$WORK/before-pins.env"
+          cp image/build.lock "$WORK/before-build.lock"
+          before_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
+          echo "BEFORE_DIGEST=$before_digest" >> "$GITHUB_ENV"
+          node .github/scripts/release-tools.mjs update-helper-pins \
+            --repo-root . --verified "$WORK/verified.json"
+          cp image/pins.env "$WORK/after-pins.env"
+
+      - name: Install rootless Podman, buildah and skopeo
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y podman buildah skopeo
+          if ! grep -q "^${USER}:" /etc/subuid 2>/dev/null; then
+            echo "${USER}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
+            echo "${USER}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          podman info --format 'rootless={{.Host.Security.Rootless}}'
+
+      - name: Rebuild the runtime image from the verified helper candidate
+        env:
+          WORK: ${{ steps.release.outputs.WORK }}
+          ASSETS_DIR: ${{ steps.release.outputs.ASSETS_DIR }}
+          VERSION: ${{ steps.release.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          helper_tarball="$ASSETS_DIR/keycloak-mcp-helper-${VERSION}.tgz"
+          test -s "$helper_tarball"
+          bash image/build.sh --stage-base
+          HELPER_TARBALL_FILE="$helper_tarball" bash image/build.sh --build --tag "v${VERSION}"
+          after_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
+          if ! [[ "$after_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::rebuilt image has no valid digest: $after_digest"
+            exit 1
+          fi
+          bash image/build.sh --pin-profile "$after_digest"
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("image/build.lock")
+          text = path.read_text(encoding="utf-8")
+          if "# x-release-please-start-version" not in text:
+              out = []
+              for line in text.splitlines():
+                  if line.startswith("image="):
+                      out.extend(["# x-release-please-start-version", line, "# x-release-please-end"])
+                  else:
+                      out.append(line)
+              path.write_text("\n".join(out) + "\n", encoding="utf-8")
+          PY
+          node .github/scripts/release-tools.mjs assert-state \
+            --repo-root . \
+            --version "$VERSION" \
+            --tag "v${VERSION}" \
+            --source-sha "$(git rev-parse HEAD)" \
+            --short-sha "$(git rev-parse --short=12 HEAD)"
+          cp image/build.lock "$WORK/after-build.lock"
+          echo "AFTER_DIGEST=$after_digest" >> "$GITHUB_ENV"
+
+      - name: Run adapter host-independent checks on the synchronized tree
+        run: |
+          set -euo pipefail
+          node --test image/offline.test.mjs
+          node --test .github/scripts/slsa-provenance.test.mjs
+          node --test .github/scripts/release-tools.test.mjs
+          bash image/build.sh --verify
+          node .github/scripts/scan-source.mjs --root .
+          (cd environment-plugin && npm ci --ignore-scripts --no-audit --no-fund && npm test)
+
+      - name: Commit the helper synchronization and update one reviewed PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          WORK: ${{ steps.release.outputs.WORK }}
+          VERSION: ${{ steps.release.outputs.VERSION }}
+          BEFORE_DIGEST: ${{ env.BEFORE_DIGEST }}
+          AFTER_DIGEST: ${{ env.AFTER_DIGEST }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- image/pins.env image/build.lock environment-plugin/src/config.js; then
+            echo "helper ${VERSION} is already synchronized in the reviewed lock; no PR change"
+            exit 0
+          fi
+          git config user.name "reytech-release-automation[bot]"
+          git config user.email "reytech-release-automation[bot]@users.noreply.github.com"
+          git config --local credential.helper '!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'
+          base_sha="$(git rev-parse HEAD)"
+          git add image/pins.env image/build.lock environment-plugin/src/config.js
+          git commit -m "fix(helper): sync keycloak-mcp-helper ${VERSION}"
+          head_sha="$(git rev-parse HEAD)"
+          title="fix(helper): sync keycloak-mcp-helper ${VERSION}"
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName,url --limit 100 \
+            | jq -c '[.[] | select(.headRefName | startswith("helper-sync/"))]')"
+          count="$(printf '%s' "$existing" | jq 'length')"
+          if [ "$count" -gt 1 ]; then
+            echo "::error::multiple open helper-sync PRs exist; refusing to create a competing queue"
+            exit 1
+          fi
+          if [ "$count" -eq 1 ]; then
+            branch="$(printf '%s' "$existing" | jq -r '.[0].headRefName')"
+            pr_number="$(printf '%s' "$existing" | jq -r '.[0].number')"
+          else
+            branch="helper-sync/v${VERSION}"
+            pr_number=""
+            if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+              branch="helper-sync/v${VERSION}-${RUN_ID}"
+            fi
+          fi
+          node .github/scripts/release-tools.mjs sync-pr-body \
+            --verified "$WORK/verified.json" \
+            --before-pins "$WORK/before-pins.env" \
+            --after-pins "$WORK/after-pins.env" \
+            --before-lock "$WORK/before-build.lock" \
+            --after-lock "$WORK/after-build.lock" \
+            --before-digest "$BEFORE_DIGEST" \
+            --after-digest "$AFTER_DIGEST" \
+            --repo reytech-foundry/keycloak-mcp-helper \
+            --head-sha "$head_sha" \
+            --base-sha "$base_sha" \
+            --out "$WORK/pr-body.md"
+          git push --force origin "HEAD:refs/heads/$branch"
+          if [ -n "$pr_number" ]; then
+            gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$WORK/pr-body.md"
+            echo "updated existing helper-sync PR #$pr_number ($branch)"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+              --title "$title" --body-file "$WORK/pr-body.md"
+            echo "opened new helper-sync PR from $branch"
+          fi
+          echo "No auto-merge and no automatic adapter release were performed."
