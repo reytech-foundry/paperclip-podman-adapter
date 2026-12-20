@@ -1,3 +1,10 @@
+# Dependabot version updates. Dependency pull requests never auto-merge and
+# receive no release secrets. The docker entry at /image relies on the literal
+# digest-pinned FROM in image/Containerfile; keep that line a direct
+# "FROM node:24-alpine@sha256:<digest>" (never an ARG substitution) so the
+# ecosystem stays Dependabot-visible. image/pins.env and
+# image/check-containerfile.mjs preserve the exact-digest rebuild guards and
+# fail closed on drift.
 version: 2
 updates:
   - package-ecosystem: "npm"

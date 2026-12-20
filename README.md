@@ -39,6 +39,35 @@ in this product.
 3. Review network behavior in `docs/networking.md`.
 4. Review the image contract in `docs/runtime-image.md`.
 
+## Upgrade and rollback
+
+On managed hosts, the supported managed upgrade and rollback path is
+`paperclip-provisioning`'s side-by-side upgrade and rollback flow
+(`docs/operations.md` in `paperclip-provisioning`: stage the new version beside
+the deployed one, rebind the environment to the new locked image/archive, and
+roll back to the prior binding with `playbooks/rollback.yml`). Do not overwrite
+an installed version or edit its pinned image digest in place.
+
+For an unmanaged installation, upgrade and roll back the adapter and runtime
+image as one unit:
+
+1. Verify the target release assets (`SHA256SUMS`, plugin signature bundle,
+   build provenance, runtime image signature/SBOM, and the immutable image
+   digest recorded in `release-manifest.json` and `versions.txt`).
+2. Keep the current plugin version directory and its configuration state
+   intact, and install the new plugin version in a new side-by-side directory.
+3. Point the provider at the new release's runtime image digest (the plugin
+   pulls only by that exact digest and fails closed on mismatch), then run
+   `environment-plugin/scripts/verify-worker-load.mjs` and the plugin tests.
+4. To roll back, rebind the host configuration to the prior plugin version and
+   its recorded runtime image digest, then re-run the worker-load verifier and
+   tests. Remove the newer version directory only after the rollback is
+   verified.
+
+The runtime image is immutable and consumed only by digest, so rollback never
+replaces an image tag. Never edit an installed version in place or replace a
+published release asset; fix forward with a new patch version.
+
 ## Tests
 
 ```bash
