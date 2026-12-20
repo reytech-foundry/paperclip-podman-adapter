@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.2](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.1...v1.0.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **release:** keep runtime image config release-version invariant ([5d6f358](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/5d6f358b15216ac8bb03e233048c23cd768acb48))
+* **release:** keep runtime image config release-version invariant ([ac260d2](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ac260d22d9bc54da18c23eaf59edaf642556abb7))
+
+
+### Miscellaneous Chores
+
+* **release:** keep 1.0.1 baseline for fresh 1.0.2 candidate ([fa664f0](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/fa664f00dfb0b333828d42b00655d3cd5a642e07))
+
 ## [1.0.1](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.0...v1.0.1) (2026-12-20)
 
 
