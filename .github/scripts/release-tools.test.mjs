@@ -102,6 +102,24 @@ test("helper promotion App token requests scoped permissions including cross-rep
   assert.match(workflow, /GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token\s*\}\}/);
 });
 
+test("release job warms the npm cache from the lockfile before offline plugin packaging", () => {
+  const workflow = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../workflows/release.yml"),
+    "utf8",
+  );
+  const releaseStart = workflow.indexOf("\n  release:\n");
+  assert.notEqual(releaseStart, -1, "release job not found");
+  const releaseJob = workflow.slice(releaseStart);
+  const warmStart = releaseJob.indexOf("- name: Warm the npm cache from the checked-in plugin lockfile");
+  assert.notEqual(warmStart, -1, "npm cache warm step not found in release job");
+  const packageStart = releaseJob.indexOf("release-tools.mjs package");
+  assert.notEqual(packageStart, -1, "package step not found in release job");
+  assert.ok(warmStart < packageStart, "npm cache must be warmed before the package step runs offline");
+  const warmStep = releaseJob.slice(warmStart, packageStart);
+  assert.match(warmStep, /working-directory:\s*environment-plugin/);
+  assert.match(warmStep, /npm ci --ignore-scripts --no-audit --no-fund/);
+});
+
 test("release state reads the version field from package manifests and lockfile", () => {
   const root = mkdtempSync(join(tmpdir(), "adapter-release-state-"));
   const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));

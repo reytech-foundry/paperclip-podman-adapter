@@ -75,6 +75,12 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Warm the npm cache from the checked-in plugin lockfile
+        working-directory: environment-plugin
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Install pinned Cosign v2.5.2
         run: |
           set -euo pipefail
