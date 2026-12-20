@@ -39,7 +39,7 @@ installed_helper_inventory_begin
 /opt/keycloak-mcp-helper/dist/src/safety.js
 /opt/keycloak-mcp-helper/dist/src/secrets.js
 /opt/keycloak-mcp-helper/dist/src/targetMap.js
-/opt/keycloak-mcp-helper/dist/src/opencode-integration.md
+/opt/keycloak-mcp-helper/docs/opencode-integration.md
 /opt/keycloak-mcp-helper/examples/bridge.example.json
 /opt/keycloak-mcp-helper/examples/identity.example.json
 /opt/keycloak-mcp-helper/package.json
