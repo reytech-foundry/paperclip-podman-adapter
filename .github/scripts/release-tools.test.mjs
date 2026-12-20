@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CHECKSUM_ORDER,
+  TRACKED_HELPER_KEY_SHA256,
+  assertReleaseState,
   assetNames,
   checksumEntryNames,
   expectedAssetNames,
@@ -97,4 +100,88 @@ test("helper promotion App token requests scoped permissions including cross-rep
   assert.match(step, /permission-pull-requests:\s*write/);
   assert.match(step, /permission-attestations:\s*read/);
   assert.match(workflow, /GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token\s*\}\}/);
+});
+
+test("release state reads the version field from package manifests and lockfile", () => {
+  const root = mkdtempSync(join(tmpdir(), "adapter-release-state-"));
+  const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+  try {
+    const digest = `sha256:${"1".repeat(64)}`;
+    const helperSha = "2".repeat(64);
+    const helperCommit = "3".repeat(40);
+    const bundleSha = "4".repeat(64);
+    mkdirSync(join(root, "environment-plugin/src"), { recursive: true });
+    mkdirSync(join(root, "image"), { recursive: true });
+    mkdirSync(join(root, "release"), { recursive: true });
+    copyFileSync(
+      join(repoRoot, "release/keycloak-mcp-helper-cosign.pub"),
+      join(root, "release/keycloak-mcp-helper-cosign.pub"),
+    );
+    copyFileSync(
+      join(repoRoot, "release/paperclip-podman-adapter-cosign.pub"),
+      join(root, "release/paperclip-podman-adapter-cosign.pub"),
+    );
+    const writeJson = (rel, value) => writeFileSync(join(root, rel), `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    writeJson("environment-plugin/package.json", { name: "paperclip-podman-environment", version: "1.0.0" });
+    writeJson("environment-plugin/plugin.manifest.json", { id: "paperclip.podman-environment", version: "1.0.0" });
+    writeJson("environment-plugin/package-lock.json", {
+      name: "paperclip-podman-environment",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: { "": { name: "paperclip-podman-environment", version: "1.0.0" } },
+    });
+    writeFileSync(
+      join(root, "image/pins.env"),
+      [
+        `HELPER_VERSION=1.0.0`,
+        `HELPER_TARBALL_URL=https://github.com/reytech-foundry/keycloak-mcp-helper/releases/download/v1.0.0/keycloak-mcp-helper-1.0.0.tgz`,
+        `HELPER_TARBALL_SHA256=${helperSha}`,
+        `HELPER_SOURCE_COMMIT=${helperCommit}`,
+        `HELPER_PROVENANCE_BUNDLE_SHA256=${bundleSha}`,
+        `HELPER_PROVENANCE_IDENTITY=key:release/cosign.pub@sha256:${TRACKED_HELPER_KEY_SHA256}`,
+        `IMAGE_REPO=ghcr.io/reytech-foundry/paperclip-podman-runtime`,
+        `IMAGE_VERSION=1.0.0`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "image/build.lock"),
+      [
+        `image=ghcr.io/reytech-foundry/paperclip-podman-runtime:v1.0.0`,
+        `digest=${digest}`,
+        `platform=linux/amd64`,
+        `helper_version=1.0.0`,
+        `helper_tarball_sha256=${helperSha}`,
+        `helper_source_commit=${helperCommit}`,
+        `helper_provenance_bundle_sha256=${bundleSha}`,
+        `helper_provenance_identity=key:release/cosign.pub@sha256:${TRACKED_HELPER_KEY_SHA256}`,
+        `installed_helper_inventory_sha256=${"5".repeat(64)}`,
+        `installed_inventory_sha256=${"6".repeat(64)}`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "environment-plugin/src/config.js"),
+      `export const PINNED_IMAGE_DIGEST = "${digest}";\n`,
+      "utf8",
+    );
+    writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n\n## 1.0.0\n", "utf8");
+    const args = {
+      repoRoot: root,
+      version: "1.0.0",
+      tag: "v1.0.0",
+      sourceSha: "a".repeat(40),
+      shortSha: "aaaaaaaaaaaa",
+    };
+    assert.equal(assertReleaseState(args).imageDigest, digest);
+    writeJson("environment-plugin/package.json", { name: "paperclip-podman-environment", version: "1.0.1" });
+    assert.throws(
+      () => assertReleaseState(args),
+      /environment-plugin\/package.json version 1\.0\.1 does not match 1\.0\.0/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

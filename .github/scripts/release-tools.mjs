@@ -409,9 +409,9 @@ export function validateLockFreshness(repoRoot) {
 export function assertReleaseState({ repoRoot, version, tag, sourceSha, shortSha }) {
   if (tag !== `v${version}`) throw new Error(`tag ${tag} does not match version ${version}`);
   for (const [label, file, get] of [
-    ["environment-plugin/package.json", "environment-plugin/package.json", (v) => v],
-    ["environment-plugin/plugin.manifest.json", "environment-plugin/plugin.manifest.json", (v) => v],
-    ["environment-plugin/package-lock.json top-level", "environment-plugin/package-lock.json", (v) => v],
+    ["environment-plugin/package.json", "environment-plugin/package.json", (v) => v.version],
+    ["environment-plugin/plugin.manifest.json", "environment-plugin/plugin.manifest.json", (v) => v.version],
+    ["environment-plugin/package-lock.json top-level", "environment-plugin/package-lock.json", (v) => v.version],
     ["environment-plugin/package-lock.json root package", "environment-plugin/package-lock.json", (v) => v.packages[""].version],
   ]) {
     const json = JSON.parse(readFileSync(join(repoRoot, file), "utf8"));
