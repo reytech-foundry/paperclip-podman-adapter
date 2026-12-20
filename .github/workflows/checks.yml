@@ -30,12 +30,19 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
 
-      - name: Offline image, secret and SLSA checks
+      - name: Offline image, release-tool and SLSA checks
         run: |
           set -euo pipefail
           node --test image/offline.test.mjs
           node --test .github/scripts/slsa-provenance.test.mjs
+          node --test .github/scripts/release-tools.test.mjs
           bash image/build.sh --verify
+
+      - name: Source and secret scans
+        run: |
+          set -euo pipefail
+          node .github/scripts/scan-source.mjs --root .
+          bash image/check-no-secrets.sh
 
       - name: Deterministic plugin archive (built twice)
         run: |

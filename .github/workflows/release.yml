@@ -6,17 +6,12 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Commit SHA or branch to build (dry run; ignored on a tag push)"
-        required: true
-        default: main
-        type: string
       tag:
-        description: "Existing tag to build, for example v1.0.0"
+        description: "Existing v-prefixed tag to build into its unpublished draft"
         required: true
         type: string
-      publish:
-        description: "Publish the draft GitHub Release assets (false = dry run)"
+      dry_run:
+        description: "Build, sign, attest, and verify without writing to the draft"
         required: true
         default: false
         type: boolean
@@ -25,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: release-${{ github.repository }}-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -33,235 +28,329 @@ jobs:
     name: Rerun checks
     uses: ./.github/workflows/checks.yml
 
-  package:
-    name: Build deterministic plugin archive, manifest and provenance
+  image:
+    name: Build, sign and attest runtime image
     needs: checks
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    uses: ./.github/workflows/publish-runtime-image.yml
+    with:
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+    secrets: inherit
+
+  release:
+    name: Build, sign, attest, verify, and fill seven-asset draft
+    needs: [checks, image]
     runs-on: ubuntu-24.04
+    environment: release
     permissions:
       contents: write
       id-token: write
       attestations: write
+      artifact-metadata: write
+      packages: read
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+      IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+      IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+      IMAGE_SBOM_SHA256: ${{ needs.image.outputs.sbom_sha256 }}
+      IMAGE_PROVENANCE_URL: ${{ needs.image.outputs.provenance_url }}
+      IMAGE_WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - name: Check out the release source
+      - name: Check out the exact tag
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
-
-      - name: Record the source commit
-        env:
-          REQUESTED_REF: ${{ inputs.ref }}
-        run: |
-          set -euo pipefail
-          source_sha="$(git rev-parse HEAD)"
-          if ! [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::checked-out commit is not a full SHA: $source_sha"
-            exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_REF" =~ ^[0-9a-f]{40}$ && "$REQUESTED_REF" != "$source_sha" ]]; then
-            echo "::error::checked-out $source_sha does not match requested $REQUESTED_REF"
-            exit 1
-          fi
-          echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
 
       - name: Set up Node 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
 
-      - name: Validate tag, package, manifest and image agreement
+      - name: Install pinned Cosign v2.5.2
         run: |
           set -euo pipefail
+          cosign_path="$RUNNER_TEMP/cosign"
+          curl -fsSL --retry 3 --retry-delay 2 -o "$cosign_path" \
+            https://github.com/sigstore/cosign/releases/download/v2.5.2/cosign-linux-amd64
+          printf '%s  %s\n' \
+            "bcfeae05557a9f313ee4392d2f335d0ff69ebbfd232019e3736fb04999fe1734" \
+            "$cosign_path" | sha256sum -c -
+          chmod 0755 "$cosign_path"
+          "$cosign_path" version
+          echo "COSIGN_BIN=$cosign_path" >> "$GITHUB_ENV"
+
+      - name: Resolve and assert tag, versions, changelog and source commit
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-work"
+          source_sha="$(git rev-parse HEAD)"
+          if ! [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::checked-out commit is not a full SHA: $source_sha"
+            exit 1
+          fi
           tag="$RELEASE_TAG"
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::release tag '$tag' is not a v-prefixed version"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release tag '$tag' is not a plain vX.Y.Z version"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::workflow_dispatch tag '$tag' does not match checked-out ref '$GITHUB_REF_NAME'"
             exit 1
           fi
           version="${tag#v}"
-          package_version="$(node -p "require('./environment-plugin/package.json').version")"
-          manifest_version="$(node -p "require('./environment-plugin/plugin.manifest.json').version")"
-          lock_version="$(node -p "require('./environment-plugin/package-lock.json').version")"
-          image_version="$(sed -n 's/^IMAGE_VERSION=//p' image/pins.env | head -n1)"
-          for pair in "package:$package_version" "manifest:$manifest_version" "lock:$lock_version" "image:$image_version"; do
-            label="${pair%%:*}"; got="${pair#*:}"
-            if [ "$got" != "$version" ]; then
-              echo "::error::$label version '$got' does not match tag '$tag'"
-              exit 1
-            fi
-          done
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-
-      - name: Build the deterministic plugin archive twice
-        run: |
-          set -euo pipefail
-          OUT_DIR="$GITHUB_WORKSPACE/dist" bash environment-plugin/scripts/build-bundle.sh
-          archive="dist/paperclip-podman-environment-${VERSION}.tar.gz"
-          test -s "$archive"
-          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
-
-      - name: Verify the actual public archive
-        run: |
-          set -euo pipefail
-          listing="$(tar -tzf "$ARCHIVE")"
-          top="$(printf '%s\n' "$listing" | cut -d/ -f1 | sort -u)"
-          if [ "$top" != "environment-plugin" ]; then
-            echo "::error::archive must have top-level environment-plugin/ only"
+          tag_commit="$(git rev-list -n 1 "refs/tags/$tag")"
+          if [ "$tag_commit" != "$source_sha" ]; then
+            echo "::error::tag '$tag' points at $tag_commit, not checked-out $source_sha"
             exit 1
           fi
-          for forbidden in \
-            "authorization/" "contracts/" "evidence/" "bundle/" "sandbox-hotfixes/" \
-            "image/bridge/" "/node_modules/.bin/" "/.github/" "hotfix-" "vault.yml"; do
-            if printf '%s\n' "$listing" | grep -Fq "$forbidden"; then
-              echo "::error::archive contains forbidden path: $forbidden"
-              exit 1
-            fi
-          done
-          for required in \
-            "environment-plugin/package.json" \
-            "environment-plugin/package-lock.json" \
-            "environment-plugin/plugin.manifest.json" \
-            "environment-plugin/src/index.js" \
-            "environment-plugin/scripts/verify-worker-load.mjs" \
-            "environment-plugin/LICENSE" \
-            "environment-plugin/NOTICE"; do
-            printf '%s\n' "$listing" | grep -qx "$required" || {
-              echo "::error::archive is missing $required"
-              exit 1
-            }
-          done
-          tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
-          tar -xzf "$ARCHIVE" -C "$tmp"
-          node "$tmp/environment-plugin/scripts/verify-worker-load.mjs" "$tmp/environment-plugin"
-          ! test -e "$tmp/environment-plugin/hotfixes"
+          node_major="$(node -p "process.versions.node.split('.')[0]")"
+          if [ "$node_major" != "24" ]; then
+            echo "::error::release must run on the pinned Node 24 toolchain"
+            exit 1
+          fi
+          short_sha="$(git rev-parse --short=12 HEAD)"
+          if ! [[ "$short_sha" =~ ^[0-9a-f]{12}$ ]]; then
+            echo "::error::short source SHA is invalid: $short_sha"
+            exit 1
+          fi
+          node .github/scripts/release-tools.mjs assert-state \
+            --repo-root . --version "$version" --tag "$tag" \
+            --source-sha "$source_sha" --short-sha "$short_sha"
+          if [ -z "${IMAGE_DIGEST:-}" ] || [ -z "${IMAGE_REF:-}" ]; then
+            echo "::error::runtime image stage did not return an immutable digest"
+            exit 1
+          fi
+          {
+            echo "SOURCE_SHA=$source_sha"
+            echo "VERSION=$version"
+            echo "SHORT_SHA=$short_sha"
+          } >> "$GITHUB_ENV"
 
-      - name: Write release-manifest.json and SHA256SUMS
+      - name: Require one existing unpublished draft targeting this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node - "$ARCHIVE" dist/release-manifest.json <<'NODE'
-          const fs = require("node:fs");
-          const crypto = require("node:crypto");
-          const [archivePath, outPath] = process.argv.slice(2);
-          const pkg = JSON.parse(fs.readFileSync("environment-plugin/package.json", "utf8"));
-          const manifest = JSON.parse(fs.readFileSync("environment-plugin/plugin.manifest.json", "utf8"));
-          const lock = JSON.parse(fs.readFileSync("environment-plugin/package-lock.json", "utf8"));
-          const pins = Object.fromEntries(
-            fs.readFileSync("image/pins.env", "utf8").split("\n").map((l) => l.trim())
-              .filter((l) => l && !l.startsWith("#") && l.includes("="))
-              .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])
-          );
-          const imageLock = Object.fromEntries(
-            fs.readFileSync("image/build.lock", "utf8").split("\n").map((l) => l.trim())
-              .filter((l) => l && !l.startsWith("#") && l.includes("="))
-              .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])
-          );
-          const sha256 = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
-          const imageRef = imageLock.image || `${pins.IMAGE_REPO}:v${pins.IMAGE_VERSION}`;
-          const out = {
-            schemaVersion: 1,
-            plugin: {
-              name: pkg.name,
-              version: pkg.version,
-              pluginId: manifest.id,
-              driverKey: manifest.environmentDrivers[0].driverKey,
-              archive: `paperclip-podman-environment-${pkg.version}.tar.gz`,
-              archiveSha256: sha256(archivePath),
-              lockfileSha256: sha256("environment-plugin/package-lock.json"),
-            },
-            runtimeImage: {
-              repository: imageRef.replace(/:v?[^/:]+$/, "").split("@")[0],
-              reference: imageRef,
-              digest: imageLock.digest,
-              platform: imageLock.platform,
-              installedInventorySha256: imageLock.installed_inventory_sha256,
-            },
-            helper: {
-              version: imageLock.helper_version,
-              tarballSha256: imageLock.helper_tarball_sha256,
-              sourceCommit: imageLock.helper_source_commit,
-              provenanceBundleSha256: imageLock.helper_provenance_bundle_sha256,
-              provenanceIdentity: imageLock.helper_provenance_identity,
-              installedInventorySha256: imageLock.installed_helper_inventory_sha256,
-            },
-            opencode: {
-              version: imageLock.opencode_version,
-            },
-            sdk: {
-              pluginSdk: pkg.peerDependencies["@paperclipai/plugin-sdk"],
-              minimumHostVersion: manifest.minimumHostVersion,
-              devDependencies: lock.packages[""].devDependencies,
-            },
-            supportedPlatform: {
-              os: "ubuntu-24.04",
-              arch: "amd64",
-              ociPlatform: imageLock.platform,
-              runtime: "rootless Podman with crun, cgroup v2, subuid/subgid",
-            },
-            networkProfiles: ["none", "restricted_egress"],
-            sourceCommit: process.env.SOURCE_SHA,
-            sourceDateEpoch: pins.SOURCE_DATE_EPOCH,
-          };
-          fs.writeFileSync(outPath, `${JSON.stringify(out, null, 2)}\n`);
-          NODE
-          (cd dist && sha256sum "$(basename "$ARCHIVE")" release-manifest.json > SHA256SUMS)
-          cat dist/SHA256SUMS
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "$RUNNER_TEMP/release-work/releases.json"
+          node .github/scripts/release-tools.mjs check-draft \
+            --releases "$RUNNER_TEMP/release-work/releases.json" \
+            --tag "$RELEASE_TAG" \
+            --source-sha "$SOURCE_SHA" \
+            --mode empty \
+            --body-out "$RUNNER_TEMP/release-work/release-body.md"
 
-      - name: Attest build provenance
+      - name: Build reproducible plugin/source archives and generate manifest/versions
+        env:
+          IMAGE_WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/release-work/out"
+          node .github/scripts/release-tools.mjs package \
+            --repo-root . \
+            --out "$RUNNER_TEMP/release-work/out" \
+            --version "$VERSION" \
+            --source-sha "$SOURCE_SHA" \
+            --short-sha "$SHORT_SHA" \
+            --image-digest "$IMAGE_DIGEST" \
+            --image-ref "$IMAGE_REF" \
+            --image-sbom-sha256 "$IMAGE_SBOM_SHA256" \
+            --image-provenance-url "$IMAGE_PROVENANCE_URL" \
+            --image-workflow-url "$IMAGE_WORKFLOW_URL" \
+            --node-version "$(node --version)" \
+            --cosign-version "v2.5.2" \
+            --syft-version "v1.57.2"
+
+      - name: Sign the exact plugin archive with the protected adapter key
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${COSIGN_PRIVATE_KEY:-}" || -z "${COSIGN_PASSWORD:-}" ]]; then
+            echo "::error::protected adapter release signing secrets are unavailable"
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/release-work/cosign.key"
+          umask 077
+          printf '%s\n' "$COSIGN_PRIVATE_KEY" > "$key_file"
+          chmod 0600 "$key_file"
+          trap 'rm -f "$key_file"' EXIT
+          archive="$RUNNER_TEMP/release-work/out/paperclip-podman-environment-${VERSION}.tar.gz"
+          bundle="$RUNNER_TEMP/release-work/out/paperclip-podman-environment-${VERSION}.sigstore.json"
+          test -s "$archive"
+          test ! -e "$bundle"
+          "$COSIGN_BIN" sign-blob --yes --key "$key_file" --bundle "$bundle" --tlog-upload=false "$archive"
+          test -s "$bundle"
+          "$COSIGN_BIN" verify-blob --key release/paperclip-podman-adapter-cosign.pub \
+            --bundle "$bundle" --insecure-ignore-tlog=true "$archive"
+
+      - name: Create GitHub SLSA build provenance for file artifacts
         id: provenance
-        uses: actions/attest-build-provenance@bd77c077858b8d561b7a36cbe48ef4cc642ca39d # v2.2.2
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/paperclip-podman-environment-*.tar.gz
+          subject-path: |
+            ${{ runner.temp }}/release-work/out/paperclip-podman-environment-${{ env.VERSION }}.tar.gz
+            ${{ runner.temp }}/release-work/out/paperclip-podman-adapter-source-${{ env.SHORT_SHA }}.tar.gz
+            ${{ runner.temp }}/release-work/out/release-manifest.json
+            ${{ runner.temp }}/release-work/out/versions.txt
 
-      - name: Include the provenance bundle
-        if: steps.provenance.outputs.bundle-path != ''
-        run: cp "${{ steps.provenance.outputs.bundle-path }}" "dist/paperclip-podman-environment-${VERSION}.sigstore.json"
-
-      - name: Write release notes
+      - name: Write four-line checksums and release notes
         env:
           ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          {
-            echo "Draft release $RELEASE_TAG for paperclip-podman-environment."
-            echo
-            echo "- Source commit: \`$SOURCE_SHA\`"
-            echo "- Plugin version: \`$VERSION\`"
-            echo "- Archive: \`paperclip-podman-environment-$VERSION.tar.gz\` (SHA-256 in SHA256SUMS)"
-            echo "- Runtime image digest: see release-manifest.json"
-            echo "- Build provenance: $ATTESTATION_URL"
-            echo "- Workflow run: $WORKFLOW_RUN_URL"
-          } > dist/RELEASE-NOTES.md
+          out="$RUNNER_TEMP/release-work/out"
+          node .github/scripts/release-tools.mjs checksums \
+            --out "$out" --version "$VERSION" --short-sha "$SHORT_SHA"
+          node .github/scripts/release-tools.mjs notes \
+            --out "$out" \
+            --body "$RUNNER_TEMP/release-work/release-body.md" \
+            --version "$VERSION" \
+            --short-sha "$SHORT_SHA" \
+            --source-sha "$SOURCE_SHA" \
+            --node-version "$(node --version)" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --run-url "$WORKFLOW_RUN_URL" \
+            --image-workflow-url "$IMAGE_WORKFLOW_URL" \
+            --attestation-url "$ATTESTATION_URL" \
+            --image-digest "$IMAGE_DIGEST" \
+            --image-ref "$IMAGE_REF" \
+            --image-sbom-sha256 "$IMAGE_SBOM_SHA256"
 
-      - name: Upload the release bundle as a workflow artifact
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: release-${{ env.RELEASE_TAG }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 90
-
-      - name: Publish the draft GitHub Release without clobbering
-        if: env.PUBLISH == 'true'
+      - name: Verify local assets, checksums, key, tamper/wrong-key, helper freshness and provenance
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "::error::release $RELEASE_TAG already exists; refusing to clobber assets"
+          node .github/scripts/release-tools.mjs verify-assets \
+            --repo-root . \
+            --out "$RUNNER_TEMP/release-work/out" \
+            --cosign "$COSIGN_BIN" \
+            --version "$VERSION" \
+            --short-sha "$SHORT_SHA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --image-digest "$IMAGE_DIGEST"
+
+      - name: Upload the exact seven-asset set to the existing draft
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-work/out"
+          OUT="$out" VERSION="$VERSION" SHORT_SHA="$SHORT_SHA" node --input-type=module -e '
+            import { assertExactAssets } from "./.github/scripts/release-tools.mjs";
+            for (const name of assertExactAssets(process.env.OUT, process.env.VERSION, process.env.SHORT_SHA)) {
+              console.log(`verified asset: ${name}`);
+            }
+          '
+          assets=(
+            "$out/paperclip-podman-environment-${VERSION}.tar.gz"
+            "$out/paperclip-podman-environment-${VERSION}.sigstore.json"
+            "$out/release-manifest.json"
+            "$out/paperclip-podman-adapter-source-${SHORT_SHA}.tar.gz"
+            "$out/versions.txt"
+            "$out/SHA256SUMS"
+            "$out/paperclip-podman-adapter-cosign.pub"
+          )
+          for asset in "${assets[@]}"; do
+            if [ ! -s "$asset" ]; then
+              echo "::error::missing asset before upload: $asset"
+              exit 1
+            fi
+          done
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY"
+
+      - name: Prove a duplicate upload is rejected without overwriting
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-work/out"
+          set +e
+          output="$(gh release upload "$RELEASE_TAG" "$out/paperclip-podman-environment-${VERSION}.tar.gz" --repo "$GITHUB_REPOSITORY" 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "::error::duplicate upload unexpectedly succeeded"
             exit 1
           fi
-          assets=()
-          for f in dist/*; do
-            [ "$(basename "$f")" = "RELEASE-NOTES.md" ] && continue
-            assets+=("$f")
-          done
-          gh release create "$RELEASE_TAG" "${assets[@]}" \
-            --draft \
-            --title "$RELEASE_TAG" \
-            --notes-file dist/RELEASE-NOTES.md \
-            --verify-tag
+          if ! printf '%s' "$output" | grep -qi "already exists"; then
+            echo "::error::duplicate upload failed without an existing-asset rejection"
+            printf '%s\n' "$output"
+            exit 1
+          fi
+          echo "duplicate upload rejected; existing draft asset was not overwritten"
+
+      - name: Download draft assets back and verify every asset
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          readback="$RUNNER_TEMP/release-work/readback"
+          rm -rf "$readback"
+          mkdir -p "$readback"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$readback" --pattern "*"
+          node .github/scripts/release-tools.mjs verify-assets \
+            --repo-root . \
+            --out "$RUNNER_TEMP/release-work/out" \
+            --readback "$readback" \
+            --cosign "$COSIGN_BIN" \
+            --version "$VERSION" \
+            --short-sha "$SHORT_SHA" \
+            --repo "$GITHUB_REPOSITORY" \
+            --image-digest "$IMAGE_DIGEST"
+
+      - name: Update the draft notes and re-assert the unpublished draft
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes-file "$RUNNER_TEMP/release-work/out/RELEASE-NOTES.md"
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "$RUNNER_TEMP/release-work/releases-final.json"
+          node .github/scripts/release-tools.mjs check-draft \
+            --releases "$RUNNER_TEMP/release-work/releases-final.json" \
+            --tag "$RELEASE_TAG" \
+            --source-sha "$SOURCE_SHA" \
+            --mode filled \
+            --version "$VERSION" \
+            --short-sha "$SHORT_SHA"
+
+      - name: Record verified unpublished draft readiness
+        if: env.DRY_RUN != 'true'
+        env:
+          ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Verified unpublished draft ${RELEASE_TAG}"
+            echo
+            echo "- Source commit: \`${SOURCE_SHA}\`"
+            echo "- Plugin version: \`${VERSION}\`"
+            echo "- Runtime image digest: \`${IMAGE_DIGEST}\`"
+            echo "- Runtime image SBOM SHA-256: \`${IMAGE_SBOM_SHA256}\`"
+            echo "- Assets: 7 required adapter assets uploaded and read back"
+            echo "- File provenance: ${ATTESTATION_URL}"
+            echo "- Image provenance: ${IMAGE_PROVENANCE_URL}"
+            echo "- State: draft only; nothing was published and no visibility changed"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/release-work/out/SHA256SUMS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
