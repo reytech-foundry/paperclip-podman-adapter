@@ -41,7 +41,15 @@ compatibility evidence.
    makes the release public; immutable releases lock the tag and assets. Never
    edit or replace a published release; fix forward with a new patch version.
    An unpublished draft may be discarded and recreated only through this
-   documented maintainer flow.
+   documented maintainer flow: discard the unpublished draft and delete its
+   unpublished tag, land the fix through a reviewed pull request that restores
+   `.release-please-manifest.json` to the last published release state (an empty
+   `{}` for the initial cutover) and removes the generated unpublished changelog
+   section, then let Release Please open and merge a fresh release pull request.
+   That regenerated release pull request creates the same version tag at the
+   fixed commit and a fresh draft; never create or move a tag by hand and never
+   discard or reuse a published immutable release (fix forward with a new patch
+   version instead).
 
 The initial cutover is bootstrapped at `v1.0.0` in
 `release-please-config.json` (`initial-version: 1.0.0`) with an empty
@@ -115,6 +123,11 @@ verifies an authenticated pull of the immutable digest, and returns the digest
 to the plugin packaging job. The plugin release manifest and `versions.txt` are
 generated only after that image digest is available and must all agree with
 `image/build.lock`, `image/pins.env`, and `environment-plugin/src/config.js`.
+The image build uses `--timestamp` and removes the timestamped
+`/var/log/apk.log` after package installation so two independent builds produce
+the same reviewed digest; the SBOM step scans the immutable registry digest
+with the ephemeral registry auth configuration rather than an unsupported CLI
+flag, and dry runs scan the local OCI archive.
 
 ## Helper-release promotion (helper -> adapter -> provisioning)
 

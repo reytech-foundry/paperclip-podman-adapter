@@ -67,6 +67,7 @@ RUN set -eux; \
         "ca-certificates=${APK_CA_CERTIFICATES_VERSION}" \
         "tar=${APK_TAR_VERSION}"; \
     rm -rf /var/cache/apk /tmp/*; \
+    rm -f /var/log/apk.log; \
     tar --version | head -1 | grep -q 'GNU tar'; \
     : > /tmp/stock-empty-list; \
     tar -cf /tmp/stock-empty.tar --null -T /tmp/stock-empty-list; \

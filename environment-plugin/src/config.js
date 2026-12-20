@@ -14,7 +14,7 @@
 
 /** The only image this driver will start. */
 export const PINNED_IMAGE_DIGEST =
-  "sha256:109db0eb9d64746d89f118c19eee4c31ed31a9287a6f6042ec19064e3a0edaad";
+  "sha256:6d727617523fcca5fa3b3f94b37b8f7d1e5d9491257bdeba5672a8e7ab2fee49";
 export const PINNED_RUNTIME_IMAGE =
   `ghcr.io/reytech-foundry/paperclip-podman-runtime@${PINNED_IMAGE_DIGEST}`;
 

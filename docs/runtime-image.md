@@ -26,7 +26,7 @@ executable in this product; there is no host OpenCode installation.
 ## Build and release
 
 Build only through `bash image/build.sh`, which verifies pins, refuses to push or
-log in, uses `--pull=never` and `--timestamp`, and emits `image/build.lock`.
+log in, uses `--pull=never` and `--timestamp`, removes the timestamped apk log after package installation so layers are reproducible, and emits `image/build.lock`.
 The adapter pin in `environment-plugin/src/config.js` must equal the built image
 digest, the release manifest, `versions.txt`, and the immutable GHCR digest.
 

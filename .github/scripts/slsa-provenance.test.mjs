@@ -268,3 +268,14 @@ test("workflow verifies the exact SLSA v1 predicate URI, not the alias", () => {
     "verify step must not use the slsaprovenance1 alias",
   );
 });
+
+test("workflow scans the immutable digest with supported syft options", () => {
+  const step = workflowStep("Generate CycloneDX JSON SBOM for the immutable digest");
+  assert.match(
+    step,
+    /syft\s+"?registry:\$IMAGE_REF"?\s+-o\s+cyclonedx-json/,
+    "release SBOM step must scan the immutable registry digest",
+  );
+  assert.match(step, /oci-archive:/, "dry-run SBOM step must scan the local OCI archive");
+  assert.doesNotMatch(workflowText, /--registry-auth-file/, "syft v1.57.2 does not accept --registry-auth-file");
+});

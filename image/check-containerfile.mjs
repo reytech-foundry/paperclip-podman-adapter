@@ -215,6 +215,13 @@ else fail("alpine guard", "Containerfile must assert /etc/alpine-release matches
 if (cf.includes("tar --version | head -1 | grep -q 'GNU tar'") && cf.includes("--null -T")) {
   ok("Containerfile asserts GNU tar and empty-list --null -T compatibility");
 } else fail("GNU tar build check", "Containerfile must assert GNU tar and an empty --null -T list");
+const apkAddIndex = cf.indexOf("apk add --no-cache");
+const apkLogRemovalIndex = cf.indexOf("rm -f /var/log/apk.log");
+if (apkAddIndex !== -1 && apkLogRemovalIndex > apkAddIndex) {
+  ok("Containerfile removes the timestamped apk log so image layers are reproducible");
+} else {
+  fail("apk reproducibility", "Containerfile must remove /var/log/apk.log after apk add");
+}
 
 for (const key of ["SBOM_FORMAT", "SIGNING_MODE", "PROVENANCE_PREDICATE"]) {
   if (pins[key]) ok(`pins.env declares ${key}=${pins[key]}`);

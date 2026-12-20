@@ -224,14 +224,15 @@ jobs:
       - name: Generate CycloneDX JSON SBOM for the immutable digest
         env:
           IMAGE_REF: ${{ env.IMAGE_REF }}
-          AUTHFILE: ${{ env.AUTHFILE }}
         run: |
           set -euo pipefail
           sbom="$RUNNER_TEMP/paperclip-podman-runtime.cdx.json"
-          if [ -n "${AUTHFILE:-}" ] && [ -f "${AUTHFILE:-}" ]; then
-            syft "$IMAGE_REF" -o cyclonedx-json --registry-auth-file "$AUTHFILE" > "$sbom"
+          if [ "$DRY_RUN" = "true" ]; then
+            archive="$RUNNER_TEMP/paperclip-podman-runtime.oci.tar"
+            podman save --format oci-archive -o "$archive" "$IMAGE_REPO:v${VERSION}"
+            syft "oci-archive:$archive" -o cyclonedx-json > "$sbom"
           else
-            syft "$IMAGE_REF" -o cyclonedx-json > "$sbom"
+            syft "registry:$IMAGE_REF" -o cyclonedx-json > "$sbom"
           fi
           test -s "$sbom"
           sha="$(sha256sum "$sbom" | cut -d' ' -f1)"
