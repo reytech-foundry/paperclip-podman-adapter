@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node 24
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020d # v4.4.0
         with:
           node-version: "24"
 
@@ -48,7 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           OUT_DIR="$RUNNER_TEMP/plugin-dist" bash environment-plugin/scripts/build-bundle.sh
-          test -s "$RUNNER_TEMP/plugin-dist/paperclip-podman-environment-1.0.0.tar.gz"
+          version="$(node -p "require('./environment-plugin/package.json').version")"
+          archive="$RUNNER_TEMP/plugin-dist/paperclip-podman-environment-${version}.tar.gz"
+          test -s "$archive"
           listing="$RUNNER_TEMP/plugin-dist/archive-listing.txt"
-          tar -tzf "$RUNNER_TEMP/plugin-dist/paperclip-podman-environment-1.0.0.tar.gz" > "$listing"
+          tar -tzf "$archive" > "$listing"
           grep -qx "environment-plugin/plugin.manifest.json" "$listing"
