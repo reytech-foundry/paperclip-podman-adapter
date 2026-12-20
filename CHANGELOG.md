@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.0.1](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.0...v1.0.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ci:** derive plugin archive name from package version ([432f8a5](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/432f8a54d64009d23f817469f5d4e77ac881eabe))
+* **ci:** restore pinned setup-node SHA while deriving archive name ([5304ca1](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/5304ca187bf06579ef657ab33e97f3fa2284b261))
+* **release:** complete Dependabot proof, upgrade docs, and draft digests ([7b1c647](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/7b1c64731168658bda6ac8720fa80cd1deadad43))
+* **release:** complete Dependabot proof, upgrade docs, and draft digests ([684e88e](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/684e88e78b1cdba74c4bc47711e44443327705ed))
+* **release:** sync runtime manifest and image version labels with release ([ce8aaef](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ce8aaefc00bb9dc03387d4d8d210d756561c9fbc))
+* **release:** sync runtime manifest and image version labels with release ([08127f8](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/08127f8d0f84ab20fc9b263a72dadcfc9f3d993d))
+
+
+### Miscellaneous Chores
+
+* **main:** release 1.0.0 ([a0765bd](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/a0765bd780797c39aecdecc639625138e3e81c3c))
+* **main:** release 1.0.0 ([ac0b298](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ac0b298f4d66634a8b8e0eac61dce2077a2562f1))
+
 ## 1.0.0 (2026-12-20)
 
 
