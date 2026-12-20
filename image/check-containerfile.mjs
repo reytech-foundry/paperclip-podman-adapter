@@ -1,12 +1,5 @@
 #!/usr/bin/env node
-// image/check-containerfile.mjs — offline lint/parse for paperclip-podman-runtime.
-//
-// Proves what can be proven with no builder, no registry and no host change:
-// the base is digest-pinned, the Containerfile matches image/pins.env, the
-// plugin's runtime image pin and entrypoint contract agree, the helper is
-// consumed only from the locked tarball, and no obvious secret or unsafe build
-// pattern is present. It does NOT build the image.
-
+// Offline lint/parse for paperclip-podman-runtime. No builder, registry or host change.
 import { readFile, stat } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,12 +19,8 @@ const pkgPath = resolve(pluginRoot, "package.json");
 
 const failures = [];
 const checks = [];
-function ok(name, detail = "") {
-  checks.push({ name, detail });
-}
-function fail(name, detail) {
-  failures.push({ name, detail });
-}
+const ok = (name, detail = "") => checks.push({ name, detail });
+const fail = (name, detail) => failures.push({ name, detail });
 
 function parseEnv(text) {
   const out = {};
@@ -53,7 +42,6 @@ const podmanSrc = await readFile(podmanSrcPath, "utf8");
 const pluginSrc = await readFile(pluginSrcPath, "utf8");
 const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
 const pkg = JSON.parse(await readFile(pkgPath, "utf8"));
-
 let lock = null;
 try {
   lock = parseEnv(await readFile(lockPath, "utf8"));
@@ -69,108 +57,76 @@ const MOUNT_TARGETS = [
   "/run/paperclip/config",
 ];
 
-// --- base pin -------------------------------------------------------------
 if (/^node:24-alpine@sha256:[0-9a-f]{64}$/.test(pins.BASE_IMAGE ?? "")) {
   ok("base image is node:24-alpine pinned by digest");
 } else {
   fail("base image pin", `BASE_IMAGE is not node:24-alpine@sha256:<64hex>: ${pins.BASE_IMAGE}`);
 }
-
 const fromLines = cf.split("\n").filter((l) => /^\s*FROM\s+/i.test(l));
-if (fromLines.length === 1 && /^\s*FROM\s+\$\{BASE_IMAGE\}\s*$/i.test(fromLines[0])) {
-  ok("Containerfile has exactly one FROM, parameterised by BASE_IMAGE");
+if (fromLines.length === 1 && fromLines[0].trim() === `FROM ${pins.BASE_IMAGE}`) {
+  ok("Containerfile has exactly one Dependabot-visible digest-pinned FROM equal to pins.env");
 } else {
-  fail("FROM", `expected one 'FROM \${BASE_IMAGE}', got: ${JSON.stringify(fromLines)}`);
+  fail("FROM", `expected one 'FROM ${pins.BASE_IMAGE}', got: ${JSON.stringify(fromLines)}`);
 }
-
 const baseArg = cf.match(/^\s*ARG\s+BASE_IMAGE=(\S+)\s*$/m);
 if (baseArg && baseArg[1] === pins.BASE_IMAGE) {
   ok("ARG BASE_IMAGE default equals pins.env BASE_IMAGE");
 } else {
   fail("ARG BASE_IMAGE", `default ${baseArg?.[1] ?? "<missing>"} != ${pins.BASE_IMAGE}`);
 }
-
 if (cf.includes(`org.opencontainers.image.base.digest="${pins.BASE_IMAGE_DIGEST}"`)) {
   ok("base digest label equals pins.env");
 } else {
   fail("base digest label", "org.opencontainers.image.base.digest does not match pins.env");
 }
 
-// --- opencode pin ---------------------------------------------------------
 if (pins.OPENCODE_VERSION === "1.18.34") ok("opencode version is 1.18.34");
 else fail("opencode version", `expected 1.18.34, got ${pins.OPENCODE_VERSION}`);
-
 if (/^sha512-[A-Za-z0-9+/=]+$/.test(pins.OPENCODE_TARBALL_INTEGRITY ?? "")) {
   ok("opencode tarball has a sha512 SRI pin");
-} else {
-  fail("opencode integrity", "OPENCODE_TARBALL_INTEGRITY is not sha512 SRI");
-}
+} else fail("opencode integrity", "OPENCODE_TARBALL_INTEGRITY is not sha512 SRI");
 if (/^[0-9a-f]{40}$/.test(pins.OPENCODE_TARBALL_SHA1 ?? "")) ok("opencode tarball has a sha1 pin");
 else fail("opencode sha1", "OPENCODE_TARBALL_SHA1 is not 40 hex chars");
-
 if (cf.includes(`ARG OPENCODE_VERSION=${pins.OPENCODE_VERSION}`)) ok("ARG OPENCODE_VERSION matches pins");
 else fail("ARG OPENCODE_VERSION", "does not match pins.env");
 
-// --- adapter contract -----------------------------------------------------
 if (cf.includes(`COPY opencode ${pins.AGENT_ENTRYPOINT}`)) {
   ok(`opencode is copied to the adapter entrypoint ${pins.AGENT_ENTRYPOINT}`);
-} else {
-  fail("COPY entrypoint", `expected 'COPY opencode ${pins.AGENT_ENTRYPOINT}'`);
-}
+} else fail("COPY entrypoint", `expected 'COPY opencode ${pins.AGENT_ENTRYPOINT}'`);
 if (cf.includes(`test "$(${pins.AGENT_ENTRYPOINT} --version)" = "\${OPENCODE_VERSION}"`)) {
   ok("build fails unless the agent binary reports the pinned version");
-} else {
-  fail("entrypoint version proof", "missing the build-time entrypoint --version assertion");
-}
-if (!/^\s*ENTRYPOINT\s+/im.test(cf)) {
-  ok("no ENTRYPOINT (adapter supplies argv[0] exactly)");
-} else {
-  fail("ENTRYPOINT", "an ENTRYPOINT would corrupt the adapter's fixed argv");
-}
-
+} else fail("entrypoint version proof", "missing the build-time entrypoint --version assertion");
+if (!/^\s*ENTRYPOINT\s+/im.test(cf)) ok("no ENTRYPOINT (adapter supplies argv[0] exactly)");
+else fail("ENTRYPOINT", "an ENTRYPOINT would corrupt the adapter's fixed argv");
 for (const target of MOUNT_TARGETS) {
   if (cf.includes(target)) ok(`mount target present: ${target}`);
   else fail("mount target", `Containerfile is missing ${target}`);
 }
 
-// --- plugin/config/image parity -------------------------------------------
 const digestMatch = configSrc.match(/export const PINNED_IMAGE_DIGEST =\s*\n?\s*"(sha256:[0-9a-f]{64})";/);
 const repoMatch = configSrc.match(/`(ghcr\.io\/[^`@\s]+)@\$\{PINNED_IMAGE_DIGEST\}`/);
 if (digestMatch) ok(`plugin pins runtime image ${digestMatch[1]}`);
 else fail("plugin image pin", "config.js PINNED_IMAGE_DIGEST missing or malformed");
 if (repoMatch) ok(`plugin runtime image repository is ${repoMatch[1]}`);
 else fail("plugin image repo", "config.js PINNED_RUNTIME_IMAGE missing");
-
-if (repoMatch && repoMatch[1] === pins.IMAGE_REPO) {
-  ok("plugin repository equals pins.env IMAGE_REPO");
-} else {
-  fail("image repository parity", `${repoMatch?.[1]} != ${pins.IMAGE_REPO}`);
-}
+if (repoMatch && repoMatch[1] === pins.IMAGE_REPO) ok("plugin repository equals pins.env IMAGE_REPO");
+else fail("image repository parity", `${repoMatch?.[1]} != ${pins.IMAGE_REPO}`);
 if (pins.IMAGE_VERSION === pkg.version) ok("pins.env IMAGE_VERSION equals plugin package version");
 else fail("image version parity", `${pins.IMAGE_VERSION} != ${pkg.version}`);
 if (manifest.version === pkg.version) ok("manifest version equals package version");
 else fail("manifest version parity", `${manifest.version} != ${pkg.version}`);
 if (manifest.minimumHostVersion === pkg.peerDependencies?.["@paperclipai/plugin-sdk"]) {
   ok(`minimumHostVersion ${manifest.minimumHostVersion} equals SDK peer version`);
-} else {
-  fail("minimumHostVersion parity", `${manifest.minimumHostVersion} != ${pkg.peerDependencies?.["@paperclipai/plugin-sdk"]}`);
-}
+} else fail("minimumHostVersion parity", `${manifest.minimumHostVersion} != ${pkg.peerDependencies?.["@paperclipai/plugin-sdk"]}`);
 if (pkg.name === "paperclip-podman-environment" && manifest.id === "paperclip.podman-environment") {
   ok("neutral package and plugin identifiers");
-} else {
-  fail("identifiers", `unexpected package/plugin identifiers: ${pkg.name} / ${manifest.id}`);
-}
+} else fail("identifiers", `unexpected package/plugin identifiers: ${pkg.name} / ${manifest.id}`);
 if (lock) {
-  if (lock.digest === digestMatch?.[1]) {
-    ok("build.lock digest equals plugin image pin");
-  } else {
-    fail("build.lock digest parity", `${lock.digest} != ${digestMatch?.[1]}`);
-  }
+  if (lock.digest === digestMatch?.[1]) ok("build.lock digest equals plugin image pin");
+  else fail("build.lock digest parity", `${lock.digest} != ${digestMatch?.[1]}`);
   if (lock.image === `${pins.IMAGE_REPO}:v${pins.IMAGE_VERSION}` || lock.image === `${pins.IMAGE_REPO}:${pins.IMAGE_VERSION}`) {
     ok("build.lock image reference matches pins");
-  } else {
-    fail("build.lock image", `unexpected image reference: ${lock.image}`);
-  }
+  } else fail("build.lock image", `unexpected image reference: ${lock.image}`);
   for (const [lockKey, pinKey] of [
     ["helper_version", "HELPER_VERSION"],
     ["helper_tarball_sha256", "HELPER_TARBALL_SHA256"],
@@ -183,7 +139,6 @@ if (lock) {
   }
 }
 
-// --- helper consumption ---------------------------------------------------
 const helperPinChecks = [
   ["HELPER_VERSION", /^\d+\.\d+\.\d+$/],
   ["HELPER_TARBALL_SHA256", /^[0-9a-f]{64}$/],
@@ -196,14 +151,10 @@ for (const [key, re] of helperPinChecks) {
 }
 if (cf.includes("COPY helper/ /opt/keycloak-mcp-helper/")) {
   ok("helper installed only at /opt/keycloak-mcp-helper/");
-} else {
-  fail("helper install", "Containerfile must COPY staged helper/ only to /opt/keycloak-mcp-helper/");
-}
+} else fail("helper install", "Containerfile must COPY staged helper/ only to /opt/keycloak-mcp-helper/");
 if (build.includes("HELPER_TARBALL_SHA256") && build.includes("sha256sum")) {
   ok("build.sh verifies the pinned helper tarball before staging");
-} else {
-  fail("helper verification", "build.sh must verify HELPER_TARBALL_SHA256");
-}
+} else fail("helper verification", "build.sh must verify HELPER_TARBALL_SHA256");
 let bridgePresent = true;
 try {
   await stat(resolve(here, "bridge"));
@@ -213,7 +164,6 @@ try {
 if (!bridgePresent) ok("no vendored helper/bridge source in image/");
 else fail("vendored helper", "image/bridge must not exist");
 
-// --- run-time isolation lives in the adapter, not the image ---------------
 const runtimeFacts = [
   ["--read-only", "--read-only"],
   ['"--network"', "--network with a fixed value"],
@@ -232,11 +182,8 @@ for (const [needle, label] of runtimeFacts) {
 }
 if (pluginSrc.includes("image_digest_mismatch") && pluginSrc.includes("PINNED_IMAGE_DIGEST")) {
   ok("adapter refuses an unstaged or mismatched image digest");
-} else {
-  fail("adapter image guard", "plugin.js must verify the image digest without pulling");
-}
+} else fail("adapter image guard", "plugin.js must verify the image digest without pulling");
 
-// --- safe build patterns --------------------------------------------------
 const exactVer = /^[0-9][A-Za-z0-9._~+-]*-r[0-9]+$/;
 if (exactVer.test(pins.APK_GIT_VERSION ?? "")) ok(`git pinned to exact version ${pins.APK_GIT_VERSION}`);
 else fail("apk git pin", `APK_GIT_VERSION is not an exact apk version: ${pins.APK_GIT_VERSION}`);
@@ -246,7 +193,6 @@ if (exactVer.test(pins.APK_TAR_VERSION ?? "")) ok(`tar pinned to exact version $
 else fail("apk tar pin", `APK_TAR_VERSION is not an exact apk version: ${pins.APK_TAR_VERSION}`);
 if (/^[0-9]+\.[0-9]+$/.test(pins.ALPINE_VERSION ?? "")) ok(`alpine line pinned to ${pins.ALPINE_VERSION}`);
 else fail("alpine pin", `ALPINE_VERSION is not major.minor: ${pins.ALPINE_VERSION}`);
-
 for (const [argName, pinName] of [
   ["ALPINE_VERSION", "ALPINE_VERSION"],
   ["APK_GIT_VERSION", "APK_GIT_VERSION"],
@@ -256,68 +202,45 @@ for (const [argName, pinName] of [
   if (cf.includes(`ARG ${argName}=${pins[pinName]}`)) ok(`ARG ${argName} matches pins`);
   else fail(`ARG ${argName}`, "does not match pins.env");
 }
-
 if (
   cf.includes(`git=\${APK_GIT_VERSION}`) &&
   cf.includes(`ca-certificates=\${APK_CA_CERTIFICATES_VERSION}`) &&
   cf.includes(`tar=\${APK_TAR_VERSION}`)
-) {
-  ok("apk add uses exact version substitutions");
-} else {
-  fail("apk install", "expected exact version substitutions for git, ca-certificates and tar");
-}
+) ok("apk add uses exact version substitutions");
+else fail("apk install", "expected exact version substitutions for git, ca-certificates and tar");
 if (!/apk add --no-cache\s+(?:git|ca-certificates|tar)\b/.test(cf)) ok("no floating apk add of unpinned packages");
 else fail("apk install", "a floating 'apk add ... git/ca-certificates/tar' is present");
 if (/\/etc\/alpine-release/.test(cf) && cf.includes("${ALPINE_VERSION}.")) ok("Containerfile guards the base alpine line");
 else fail("alpine guard", "Containerfile must assert /etc/alpine-release matches ${ALPINE_VERSION}.");
 if (cf.includes("tar --version | head -1 | grep -q 'GNU tar'") && cf.includes("--null -T")) {
   ok("Containerfile asserts GNU tar and empty-list --null -T compatibility");
-} else {
-  fail("GNU tar build check", "Containerfile must assert GNU tar and an empty --null -T list");
-}
+} else fail("GNU tar build check", "Containerfile must assert GNU tar and an empty --null -T list");
 
-// --- SBOM / provenance expectations --------------------------------------
 for (const key of ["SBOM_FORMAT", "SIGNING_MODE", "PROVENANCE_PREDICATE"]) {
   if (pins[key]) ok(`pins.env declares ${key}=${pins[key]}`);
   else fail("sbom/provenance", `pins.env is missing ${key}`);
 }
-
-if (!/^\s*ADD\s+https?:/im.test(cf) && !/\bcurl\b|\bwget\b/.test(cf)) {
-  ok("no network fetch inside the Containerfile");
-} else {
-  fail("network fetch", "Containerfile must not ADD/curl/wget a URL");
-}
+if (pins.SIGNING_MODE === "cosign-key") ok("runtime image signing is key-based Cosign");
+else fail("signing mode", `expected SIGNING_MODE=cosign-key, got ${pins.SIGNING_MODE}`);
+if (!/^\s*ADD\s+https?:/im.test(cf) && !/\bcurl\b|\bwget\b/.test(cf)) ok("no network fetch inside the Containerfile");
+else fail("network fetch", "Containerfile must not ADD/curl/wget a URL");
 if (!/^\s*VOLUME\s+/im.test(cf)) ok("no VOLUME (adapter owns the mount manifest)");
 else fail("VOLUME", "VOLUME would create anonymous volumes outside the manifest");
 if (!/^\s*EXPOSE\s+/im.test(cf)) ok("no EXPOSE (network is none at run)");
 else fail("EXPOSE", "the image must not expose a port");
 if (!/:latest\b/.test(cf) && !/:latest\b/.test(pins.BASE_IMAGE ?? "")) ok("no :latest tag");
 else fail(":latest", "a floating :latest tag is present");
-
 const secretName = /(SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|API_KEY)/;
-const envArgLines = cf
-  .split("\n")
-  .filter((l) => /^\s*(ENV|ARG)\s+/i.test(l))
-  .filter((l) => secretName.test(l));
+const envArgLines = cf.split("\n").filter((l) => /^\s*(ENV|ARG)\s+/i.test(l)).filter((l) => secretName.test(l));
 if (envArgLines.length === 0) ok("no secret-like ENV/ARG name");
 else fail("secret-like ENV/ARG", envArgLines.join(" | "));
-
 const home = cf.match(/\bHOME=(\S+)/);
-if (home && ["/tmp", "/paperclip/state", "/workspace"].includes(home[1])) {
-  ok(`HOME is a run-writable path (${home[1]})`);
-} else {
-  fail("HOME", `HOME must be /tmp (fixed tmpfs) - got ${home?.[1] ?? "<missing>"}`);
-}
-
-// --- non-root -------------------------------------------------------------
+if (home && ["/tmp", "/paperclip/state", "/workspace"].includes(home[1])) ok(`HOME is a run-writable path (${home[1]})`);
+else fail("HOME", `HOME must be /tmp (fixed tmpfs) - got ${home?.[1] ?? "<missing>"}`);
 const user = cf.match(/^\s*USER\s+(\S+)\s*$/m);
-if (user && !/^(0|root|0:0|root:root)$/i.test(user[1])) {
-  ok(`non-root default user: ${user[1]}`);
-} else {
-  fail("USER", `expected a non-root USER, got ${user?.[1] ?? "<missing>"}`);
-}
+if (user && !/^(0|root|0:0|root:root)$/i.test(user[1])) ok(`non-root default user: ${user[1]}`);
+else fail("USER", `expected a non-root USER, got ${user?.[1] ?? "<missing>"}`);
 
-// --- deterministic build script ------------------------------------------
 for (const needle of ["--pull=never", "--timestamp", "--platform", "OPENCODE_TARBALL_INTEGRITY", "sha512"]) {
   if (build.includes(needle)) ok(`build.sh uses ${needle}`);
   else fail("build.sh", `missing ${needle}`);
@@ -326,13 +249,9 @@ for (const needle of ["apk info -v", "installed_inventory_sha256", "installed_he
   if (build.includes(needle)) ok(`build.sh emits/uses ${needle}`);
   else fail("build.sh inventory", `missing ${needle}`);
 }
-if (!/podman\s+push|skopeo\s+copy|docker\s+push|podman\s+login/.test(build)) {
-  ok("build.sh never pushes or logs in");
-} else {
-  fail("build.sh", "build.sh must not push or log in");
-}
+if (!/podman\s+push|skopeo\s+copy|docker\s+push|podman\s+login/.test(build)) ok("build.sh never pushes or logs in");
+else fail("build.sh", "build.sh must not push or log in");
 
-// --- report ---------------------------------------------------------------
 for (const c of checks) console.log(`ok   ${c.name}${c.detail ? ` — ${c.detail}` : ""}`);
 for (const f of failures) console.error(`FAIL ${f.name}: ${f.detail}`);
 console.log(`\ncheck-containerfile: ${checks.length} passed, ${failures.length} failed`);
