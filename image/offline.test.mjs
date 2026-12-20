@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, cp, readFile, writeFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, cp, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -349,6 +349,30 @@ test("pin-profile refuses fabricated placeholder digests", () => {
         "--digest", d,
       ]),
     );
+  }
+});
+
+test("build.sh --pin-profile loads IMAGE_REPO from pins in a clean environment", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "pc-pin-cli-"));
+  try {
+    await mkdir(join(tmp, "image"), { recursive: true });
+    await mkdir(join(tmp, "environment-plugin/src"), { recursive: true });
+    await cp(resolve(here, "build.sh"), join(tmp, "image/build.sh"));
+    await cp(resolve(here, "pins.env"), join(tmp, "image/pins.env"));
+    await cp(resolve(here, "pin-profile.mjs"), join(tmp, "image/pin-profile.mjs"));
+    await cp(resolve(repoRoot, "environment-plugin/src/config.js"), join(tmp, "environment-plugin/src/config.js"));
+    const digest = `sha256:${"e".repeat(64)}`;
+    const r = spawnSync("bash", [join(tmp, "image/build.sh"), "--pin-profile", digest], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH },
+    });
+    assert.equal(r.status, 0, `pin-profile failed: ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /unbound variable/);
+    assert.match(r.stdout, /ghcr\.io\/reytech-foundry\/paperclip-podman-runtime@sha256:e{64}/);
+    const config = await readFile(join(tmp, "environment-plugin/src/config.js"), "utf8");
+    assert.ok(config.includes(`"${digest}"`));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
   }
 });
 
