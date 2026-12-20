@@ -1,3 +1,64 @@
+# Changelog
+
+## 1.0.0 (2026-12-20)
+
+
+### Features
+
+* **release:** add adapter release automation configuration and notification ([85d5d23](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/85d5d23ba2a24f4a186f9e7601d1fa6e56e523b7))
+* **release:** add adapter release packaging, verification and helper synchronization tooling ([22f450c](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/22f450ce41d2daa6097e76cb05fed0c7c4b3d12c))
+* **release:** add helper published-release receiver and reviewed sync PR flow ([e682379](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/e68237919ae3fc5c6f873ea2a4d329b9d3db9a95))
+* **release:** implement adapter and runtime-image release pipeline ([3fcb083](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/3fcb083c8b964f67c4c541c584328d5f2b70a572))
+* **release:** implement seven-asset tag-driven adapter release pipeline ([9679fda](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/9679fdaab0c458c786f54f6211820456468c065a))
+* **release:** make base reference Dependabot-visible and add adapter release scan tooling ([2bcaffc](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2bcaffc8c2bd2c5f96cf5794ed9eed8944f28658))
+* **release:** make runtime image workflow a reusable signed digest stage ([4a2661c](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/4a2661cf078589adaa8a4152ea776b1086488303))
+* **release:** update image offline checks for key-based signing and Dependabot-visible base ([1a7b617](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/1a7b6171519406f74124805d0c21f74f582c3fa2))
+
+
+### Bug Fixes
+
+* **helper:** sync keycloak-mcp-helper 1.0.0 ([14b8568](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/14b85689e91ef10c2cb73edddce8737b707caabd))
+* **helper:** sync keycloak-mcp-helper 1.0.0 ([5df91e0](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/5df91e0f3b2618234cfc3dd528d21f936e86566e))
+* **image:** load pins before pin-profile uses IMAGE_REPO ([02f8a21](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/02f8a21ef0d5592ce2ffc03ce74da9617ba2133b))
+* **image:** load pins for --pin-profile in helper promotion ([0a0c24d](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/0a0c24d0faa000a45f3d29232c919e05ca02f3ed))
+* **release:** extract version fields in assertReleaseState ([ee93bca](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ee93bca748dafef5e1b284ec08ad748a0cb880c9))
+* **release:** make runtime image reproducible and fix SBOM scan ([4c18b21](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/4c18b21cefc1a435ed0aa8939e978d899cae8ed7))
+* **release:** make runtime image reproducible and SBOM scan compatible ([920f42a](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/920f42aa010f3226e812b7deda30587de0a27e11))
+* **release:** pass signing password and re-pin runtime image digest ([93fe6da](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/93fe6da407dd7e18c3d28404a6268fe8fcbb45d8))
+* **release:** pass signing password to image cosign steps ([54e4efe](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/54e4efe3b48856fe83793bf17085c264e31ff822))
+* **release:** re-pin runner-verified image digest and correct lock inventory ([a265efd](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/a265efd567d40f107042c59913f55fc8944671bf))
+* **release:** re-pin runner-verified image digest and reset unpublished v1.0.0 state ([89f84ae](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/89f84ae09693d37c7f6914f8cd50616f3d5d0d74))
+* **release:** read version fields in release state checks ([96a0bc0](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/96a0bc0ba8a46482a989fc7437aa67192c36e885))
+* **release:** read version fields in release state checks ([060c577](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/060c57708bc8b34055eafb97e15713e28e84db20))
+* **release:** request attestations read permission for helper promotion ([f309122](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/f3091227a29e46c716ca0ed391c45ac5204ce4ca))
+* **release:** request attestations read permission for helper promotion ([8afe721](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/8afe721f7962b57db51b870366d4c935ee533259))
+* **release:** use helper bundle path variable in verifier ([fdf732b](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/fdf732baf664f611e2794f947b605dfa648ad5a1))
+* **release:** use supported syft scan and auth configuration ([6049621](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/6049621dd5e2fe221ff2b1c55007d5bdf4fa944d))
+* **test:** derive pinned image fixture from config pin ([0f96800](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/0f96800815ccea80bf87dc61495c48face81978a))
+* **test:** derive pinned image fixture from config pin ([bf11df6](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/bf11df65c290ff7b36c128d2cc19a8d156edccf6))
+
+
+### Documentation
+
+* **release:** document adapter draft, image signing, Dependabot and helper promotion ([6b02c68](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/6b02c6864b99953c37d127a34017f2288265a993))
+* **release:** document attestations read permission for helper promotion ([c7068e7](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/c7068e77b0ef03804397d59e527e5e994a0bc6af))
+
+
+### Tests
+
+* **image:** cover build.sh --pin-profile in a clean environment ([9310591](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/93105915965692b949b50363d6a1b3322057e4c9))
+* **release:** accept pinned cosign binary path in SLSA workflow assertions ([2093ba9](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2093ba92234ca21e37b7e379277850c8b0a37687))
+
+
+### Miscellaneous Chores
+
+* **main:** release 1.0.0 ([177efa9](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/177efa9437034ea775dd2434ff10d8cf5c116b07))
+* **main:** release 1.0.0 ([34289db](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/34289dbbcf60d8788bd4966eeb15bd54d4e55327))
+* **main:** release 1.0.0 ([bcfdf16](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/bcfdf16d8ddebb7e660f045eabc92fa103b9c652))
+* **main:** release 1.0.0 ([4d5b42f](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/4d5b42f02559aed3fbace47b3d0420a7eef9984f))
+* **release:** establish release-automation foundation ([b8cd39d](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/b8cd39df35d6099882fc574777cffb368caa6a57))
+* **release:** establish release-automation foundation ([d221667](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/d221667eb93e6248bb71db9970f0c0b55e5d9d56))
+
 ## 1.0.0
 
 - Paperclip environment plugin `paperclip-podman-environment` with provider
