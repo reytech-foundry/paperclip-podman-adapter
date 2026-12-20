@@ -34,8 +34,7 @@
         { "type": "json", "path": "environment-plugin/plugin.manifest.json", "jsonpath": "$.version" },
         { "type": "generic", "path": "environment-plugin/src/manifest.js" },
         { "type": "generic", "path": "image/pins.env" },
-        { "type": "generic", "path": "image/build.lock" },
-        { "type": "generic", "path": "image/Containerfile" }
+        { "type": "generic", "path": "image/build.lock" }
       ]
     }
   }

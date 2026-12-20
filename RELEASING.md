@@ -18,8 +18,13 @@ compatibility evidence.
    breaking-change marker a major bump. The configured extra-file updaters keep
    `environment-plugin/package.json`, `package-lock.json`,
    `plugin.manifest.json`, `src/manifest.js`, `image/pins.env`, the image tag
-   in `image/build.lock`, `image/Containerfile` version labels, and
-   `CHANGELOG.md` aligned with the tag.
+   in `image/build.lock`, and `CHANGELOG.md` aligned with the tag. The runtime
+   image `Containerfile` is deliberately not rewritten by Release Please: its
+   image config must stay release-version invariant so the reviewed
+   `image/build.lock` digest and `config.js` image pin remain valid across
+   adapter version bumps. An unchanged runtime image is reused by digest for
+   the new tag; any image input change requires a reviewed rebuild that updates
+   the lock, pins, and plugin image pin together.
 3. Merging the Release Please pull request creates the version tag and a
    **draft** GitHub Release (`draft: true`, `force-tag-creation: true`). No
    manual tag is created. Keep at most one unpublished versioned draft per

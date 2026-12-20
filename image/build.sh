@@ -213,7 +213,6 @@ build() {
     --platform "$IMAGE_PLATFORM" \
     --build-arg "BASE_IMAGE=$BASE_IMAGE" \
     --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
-    --build-arg "IMAGE_VERSION=$IMAGE_VERSION" \
     --build-arg "OPENCODE_VERSION=$OPENCODE_VERSION" \
     --build-arg "ALPINE_VERSION=$ALPINE_VERSION" \
     --build-arg "APK_GIT_VERSION=$APK_GIT_VERSION" \

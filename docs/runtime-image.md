@@ -30,6 +30,13 @@ log in, uses `--pull=never` and `--timestamp`, removes the timestamped apk log a
 The adapter pin in `environment-plugin/src/config.js` must equal the built image
 digest, the release manifest, `versions.txt`, and the immutable GHCR digest.
 
+`image/Containerfile` is intentionally release-version invariant: release bumps
+must not change image config or labels, so the reviewed `image/build.lock`
+digest and `config.js` pin stay valid across adapter versions. When the runtime
+image inputs are unchanged, a new adapter release reuses that immutable digest
+under its new tag. Any image input change requires a reviewed rebuild with
+updated `image/build.lock` and `environment-plugin/src/config.js` pins.
+
 The tag-driven `.github/workflows/release.yml` calls the reusable
 `.github/workflows/publish-runtime-image.yml` stage from the same commit. That
 stage pushes the image to GHCR, reads back the immutable digest, signs the

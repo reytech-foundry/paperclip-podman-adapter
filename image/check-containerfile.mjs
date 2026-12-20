@@ -115,11 +115,19 @@ if (pins.IMAGE_VERSION === pkg.version) ok("pins.env IMAGE_VERSION equals plugin
 else fail("image version parity", `${pins.IMAGE_VERSION} != ${pkg.version}`);
 if (manifest.version === pkg.version) ok("manifest version equals package version");
 else fail("manifest version parity", `${manifest.version} != ${pkg.version}`);
-if (cf.includes(`ARG IMAGE_VERSION=${pins.IMAGE_VERSION}`)) ok("ARG IMAGE_VERSION matches pins");
-else fail("ARG IMAGE_VERSION", "does not match pins.env");
-if (cf.includes('org.opencontainers.image.version="${IMAGE_VERSION}"') && cf.includes('io.paperclip.runtime.version="${IMAGE_VERSION}"')) {
-  ok("Containerfile runtime version labels derive from IMAGE_VERSION");
-} else fail("runtime version labels", "version labels must use ${IMAGE_VERSION}");
+if (!cf.includes("IMAGE_VERSION") && !cf.includes("x-release-please")) {
+  ok("Containerfile is release-version invariant so the pinned digest survives version bumps");
+} else {
+  fail(
+    "release-version invariant Containerfile",
+    "Containerfile must not embed release version text or release-please markers; any image config change alters the reviewed digest",
+  );
+}
+if (!build.includes('--build-arg "IMAGE_VERSION=')) {
+  ok("build.sh does not pass the adapter release version into image config");
+} else {
+  fail("build.sh release-version invariant", "build.sh must not pass IMAGE_VERSION as a build arg");
+}
 if (manifest.minimumHostVersion === pkg.peerDependencies?.["@paperclipai/plugin-sdk"]) {
   ok(`minimumHostVersion ${manifest.minimumHostVersion} equals SDK peer version`);
 } else fail("minimumHostVersion parity", `${manifest.minimumHostVersion} != ${pkg.peerDependencies?.["@paperclipai/plugin-sdk"]}`);
