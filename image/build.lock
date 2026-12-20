@@ -1,9 +1,9 @@
 # x-release-please-start-version
 image=ghcr.io/reytech-foundry/paperclip-podman-runtime:v1.0.0
 # x-release-please-end
-digest=sha256:6d727617523fcca5fa3b3f94b37b8f7d1e5d9491257bdeba5672a8e7ab2fee49
-local_image_digest=sha256:62edb538b28bff6fdd74ed3e327fefe046399353345b1eb621a3036a64646c24
-image_id=90b8ce2a58fb12b6d5b4b843687bd49b11535bf6534ab6c6401bc52c7ed3213f
+digest=sha256:304ccf2b318c1611c32e4eb732ee08d00ed55ad2e901169e5886d6df0d32fa8f
+local_image_digest=sha256:72ff89e1a548a4f232b8c2f314205c7bc18807317c25ae7544bfd80e19547c5c
+image_id=b2666391844f32665eeab49b9e67e104b3c175ffd99cbe0fb6ea60a7e10466f3
 size_bytes=581389537
 base_image=node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
 opencode_version=1.18.34
@@ -39,7 +39,7 @@ installed_helper_inventory_begin
 /opt/keycloak-mcp-helper/dist/src/safety.js
 /opt/keycloak-mcp-helper/dist/src/secrets.js
 /opt/keycloak-mcp-helper/dist/src/targetMap.js
-/opt/keycloak-mcp-helper/docs/opencode-integration.md
+/opt/keycloak-mcp-helper/dist/src/opencode-integration.md
 /opt/keycloak-mcp-helper/examples/bridge.example.json
 /opt/keycloak-mcp-helper/examples/identity.example.json
 /opt/keycloak-mcp-helper/package.json
