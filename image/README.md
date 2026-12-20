@@ -6,14 +6,14 @@ portable checks in this directory. Build it only through `image/build.sh`; see
 
 | File | Purpose |
 | --- | --- |
-| `Containerfile` | Digest-pinned Node 24 Alpine base with exact-pinned GNU tar 1.35, git, CA roots, verified OpenCode 1.18.34, and the verified keycloak-mcp-helper release tarball at `/opt/keycloak-mcp-helper/`. Non-root, no ENTRYPOINT, fixed mount targets. |
-| `pins.env` | Reviewed pins: base digest, OpenCode tarball, exact apk versions, image repository/version, helper version/digest/source commit/provenance, SBOM/signing modes. |
+| `Containerfile` | Dependabot-visible digest-pinned Node 24 Alpine base with exact-pinned GNU tar 1.35, git, CA roots, verified OpenCode 1.18.34, and the verified keycloak-mcp-helper release tarball at `/opt/keycloak-mcp-helper/`. Non-root, no ENTRYPOINT, fixed mount targets. |
+| `pins.env` | Reviewed pins: base digest, OpenCode tarball, exact apk versions, image repository/version, helper version/digest/source commit/provenance, SBOM and key-based signing mode. |
 | `build.sh` | Repro builder: `--verify` (offline), `--stage-base`, `--build`, `--pin-profile`. Uses `--pull=never`, `--timestamp`, writes `build.lock`, never pushes or logs in. |
-| `build.lock` | Emitted installed inventory plus helper digest/source/inventory. |
+| `build.lock` | Emitted installed inventory plus helper digest/source/inventory and image digest. |
 | `check-containerfile.mjs` | Offline lint tying the Containerfile and pins to the plugin contract and runtime facts. |
 | `check-build-lock.mjs` | Offline verifier for `build.lock` installed-package inventory and hash. |
 | `check-no-secrets.sh` | Tripwire for credential material in reviewed files. |
-| `pin-profile.mjs` | Updates only the runtime image digest pin in `environment-plugin/src/config.js` after publication. |
+| `pin-profile.mjs` | Updates only the runtime image digest pin in `environment-plugin/src/config.js` after a reviewed image rebuild. |
 | `offline.test.mjs` | Host-free `node:test` suite over all of the above. |
 
 ```sh
