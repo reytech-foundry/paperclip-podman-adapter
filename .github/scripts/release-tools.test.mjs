@@ -105,6 +105,23 @@ test("helper promotion App token requests scoped permissions including cross-rep
   assert.match(workflow, /GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token\s*\}\}/);
 });
 
+test("helper promotion builds and validates against the adapter release version, not the helper version", () => {
+  const workflow = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../workflows/promote-helper-release.yml"),
+    "utf8",
+  );
+  const start = workflow.indexOf("- name: Rebuild the runtime image from the verified helper candidate");
+  assert.notEqual(start, -1, "helper promotion rebuild step not found");
+  const step = workflow.slice(start, workflow.indexOf("\n      - name: ", start + 1));
+  assert.match(step, /adapter_version="\$\(sed -n 's\/\^IMAGE_VERSION=\/\/p' image\/pins\.env \| head -n1\)"/);
+  assert.match(step, /--build --tag "\$adapter_tag"/);
+  assert.match(step, /--version "\$adapter_version"/);
+  assert.match(step, /--tag "\$adapter_tag"/);
+  assert.doesNotMatch(step, /--build --tag "v\$\{VERSION\}"/);
+  assert.doesNotMatch(step, /--version "\$VERSION"/);
+  assert.doesNotMatch(step, /--tag "v\$\{VERSION\}"/);
+});
+
 test("release job warms the npm cache from the lockfile before offline plugin packaging", () => {
   const workflow = readFileSync(
     resolve(dirname(fileURLToPath(import.meta.url)), "../workflows/release.yml"),
@@ -268,7 +285,7 @@ test("release state reads the version field from package manifests and lockfile"
     writeJson("environment-plugin/package.json", { name: "paperclip-podman-environment", version: "1.0.1" });
     assert.throws(
       () => assertReleaseState(args),
-      /environment-plugin\/package.json version 1\.0\.1 does not match 1\.0\.0/,
+      /environment-plugin\/package\.json version 1\.0\.1 does not match 1\.0\.0/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
