@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -155,6 +156,13 @@ test("release notes are written outside the exact seven-asset directory", () => 
     assert.match(content, /## Release automation metadata/);
     assert.match(content, /### Asset digests/);
     assert.match(content, /not an uploaded release asset/);
+    for (const [index, name] of expectedAssetNames("1.0.0", "aaaaaaaaaaaa").entries()) {
+      const digest = createHash("sha256").update(`asset-${index}\n`).digest("hex");
+      assert.ok(
+        content.includes(`| \`${name}\` | \`${digest}\` |`),
+        `release notes must list the digest for ${name}`,
+      );
+    }
     assert.ok(readFileSync(notesFile, "utf8").includes("## Release automation metadata"));
     assert.equal(readdirSync(outDir).length, 7);
     assert.ok(!readdirSync(outDir).includes("RELEASE-NOTES.md"));

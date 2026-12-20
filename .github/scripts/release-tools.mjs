@@ -729,7 +729,15 @@ export function writeReleaseNotes({
   helperKeyFingerprint,
 }) {
   const names = assetNames(version, shortSha);
-  const digestNames = [names.archive, names.bundle, names.source, names.checksums, names.publicKey];
+  const digestNames = [
+    names.archive,
+    names.bundle,
+    names.manifest,
+    names.source,
+    names.versions,
+    names.checksums,
+    names.publicKey,
+  ];
   const assetDigests = {};
   for (const name of digestNames) {
     const filePath = join(outDir, name);
