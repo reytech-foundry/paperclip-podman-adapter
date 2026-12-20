@@ -42,5 +42,6 @@ jobs:
           set -euo pipefail
           OUT_DIR="$RUNNER_TEMP/plugin-dist" bash environment-plugin/scripts/build-bundle.sh
           test -s "$RUNNER_TEMP/plugin-dist/paperclip-podman-environment-1.0.0.tar.gz"
-          tar -tzf "$RUNNER_TEMP/plugin-dist/paperclip-podman-environment-1.0.0.tar.gz" \
-            | grep -qx "environment-plugin/plugin.manifest.json"
+          listing="$RUNNER_TEMP/plugin-dist/archive-listing.txt"
+          tar -tzf "$RUNNER_TEMP/plugin-dist/paperclip-podman-environment-1.0.0.tar.gz" > "$listing"
+          grep -qx "environment-plugin/plugin.manifest.json" "$listing"
