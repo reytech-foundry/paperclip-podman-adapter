@@ -139,6 +139,14 @@ merges a Release Please PR, and never publishes a release. Adapter CI rebuilds
 and rejects mixed old/new helper material; a person reviews and merges the PR.
 Release Please then accumulates the adapter change normally.
 
+The receiver's GitHub App token explicitly requests `contents: write` and
+`pull-requests: write` for the reviewed synchronization PR and
+`attestations: read` for the cross-repository provenance lookup. The
+`reytech-release-automation` App installation must grant **Attestations: Read**
+in addition to its Contents and Pull requests permissions; without it GitHub
+returns HTTP 403 `Resource not accessible by integration` from the upstream
+attestations API.
+
 A new helper is not promoted directly into provisioning by itself. Provisioning
 receives the helper only together with the adapter/image release whose lock and
 installed inventory contain that same helper.
