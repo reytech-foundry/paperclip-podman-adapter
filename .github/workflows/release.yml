@@ -220,6 +220,7 @@ jobs:
             --out "$out" --version "$VERSION" --short-sha "$SHORT_SHA"
           node .github/scripts/release-tools.mjs notes \
             --out "$out" \
+            --notes-file "$RUNNER_TEMP/release-work/RELEASE-NOTES.md" \
             --body "$RUNNER_TEMP/release-work/release-body.md" \
             --version "$VERSION" \
             --short-sha "$SHORT_SHA" \
@@ -242,6 +243,7 @@ jobs:
           node .github/scripts/release-tools.mjs verify-assets \
             --repo-root . \
             --out "$RUNNER_TEMP/release-work/out" \
+            --notes-file "$RUNNER_TEMP/release-work/RELEASE-NOTES.md" \
             --cosign "$COSIGN_BIN" \
             --version "$VERSION" \
             --short-sha "$SHORT_SHA" \
@@ -313,6 +315,7 @@ jobs:
           node .github/scripts/release-tools.mjs verify-assets \
             --repo-root . \
             --out "$RUNNER_TEMP/release-work/out" \
+            --notes-file "$RUNNER_TEMP/release-work/RELEASE-NOTES.md" \
             --readback "$readback" \
             --cosign "$COSIGN_BIN" \
             --version "$VERSION" \
@@ -328,7 +331,7 @@ jobs:
           set -euo pipefail
           gh release edit "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --notes-file "$RUNNER_TEMP/release-work/out/RELEASE-NOTES.md"
+            --notes-file "$RUNNER_TEMP/release-work/RELEASE-NOTES.md"
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "$RUNNER_TEMP/release-work/releases-final.json"
           node .github/scripts/release-tools.mjs check-draft \
             --releases "$RUNNER_TEMP/release-work/releases-final.json" \
