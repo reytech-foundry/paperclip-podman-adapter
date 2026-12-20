@@ -17,8 +17,9 @@ compatibility evidence.
    `CHANGELOG.md`. `fix:` selects a patch, `feat:` a minor bump, and a
    breaking-change marker a major bump. The configured extra-file updaters keep
    `environment-plugin/package.json`, `package-lock.json`,
-   `plugin.manifest.json`, `image/pins.env`, the image tag in
-   `image/build.lock`, and `CHANGELOG.md` aligned with the tag.
+   `plugin.manifest.json`, `src/manifest.js`, `image/pins.env`, the image tag
+   in `image/build.lock`, `image/Containerfile` version labels, and
+   `CHANGELOG.md` aligned with the tag.
 3. Merging the Release Please pull request creates the version tag and a
    **draft** GitHub Release (`draft: true`, `force-tag-creation: true`). No
    manual tag is created. Keep at most one unpublished versioned draft per
