@@ -1,6 +1,6 @@
 {
   "name": "paperclip-podman-environment",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": false,
   "type": "module",
   "description": "Paperclip environment plugin for per-run rootless Podman sandboxes.",
