@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { PINNED_IMAGE_DIGEST, PINNED_RUNTIME_IMAGE } from "../../src/config.js";
 
 /**
  * Recording fake for the Podman runner. It never spawns a process and never
@@ -38,7 +39,7 @@ export class FakePodman {
           case "image-inspect":
             return this.options.imageStaged === false
               ? { code: 125, stdout: "", stderr: "image not known", timedOut: false }
-              : ok(`${this.options.imageDigest ?? "sha256:1c050e2b4b0ece4e5e5c403795ab7589221512fead14ca629527ddc7fcd392fc"}\n`);
+              : ok(`${this.options.imageDigest ?? PINNED_IMAGE_DIGEST}\n`);
           case "create": {
             const name = flagValue(argv, "--name");
             const envFile = flagValue(argv, "--env-file");
@@ -228,8 +229,7 @@ export function createFakeHostFacts(overrides = {}) {
   };
 }
 
-export const PINNED_IMAGE =
-  "ghcr.io/reytech-foundry/paperclip-podman-runtime@sha256:1c050e2b4b0ece4e5e5c403795ab7589221512fead14ca629527ddc7fcd392fc";
+export const PINNED_IMAGE = PINNED_RUNTIME_IMAGE;
 
 export const VALID_CONFIG = Object.freeze({
   image: PINNED_IMAGE,
