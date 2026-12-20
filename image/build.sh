@@ -322,6 +322,7 @@ pin_profile() {
   local digest="${1:-}"
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
     || die "usage: image/build.sh --pin-profile sha256:<64 hex>"
+  load_pins
   need node
   node "$here/pin-profile.mjs" \
     --repo-root "$repo_root" \
