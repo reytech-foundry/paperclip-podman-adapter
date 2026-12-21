@@ -1,7 +1,7 @@
 {
   "id": "paperclip.podman-environment",
   "apiVersion": 1,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "displayName": "Paperclip rootless Podman sandbox",
   "description": "Paperclip environment plugin that runs each agent run in a digest-pinned rootless Podman container with a restricted profile.",
   "author": "Paperclip Podman Environment Contributors",
