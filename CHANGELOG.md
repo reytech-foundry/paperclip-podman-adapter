@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.5](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.4...v1.0.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **bridge:** wire managed OpenCode MCP config and keep-id credentials ([ffb548b](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ffb548bc303bfe2bce1fad1c59c107a33879691a))
+* **bridge:** wire managed OpenCode MCP config and keep-id credentials ([7532bbe](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/7532bbe6699ea8ad1d966d8eebdd8fc26757dd76))
+
 ## [1.0.4](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.3...v1.0.4) (2026-12-20)
 
 
