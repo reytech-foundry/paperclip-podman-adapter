@@ -15,7 +15,7 @@
  */
 
 import { definePlugin, PluginEnvironmentStopError } from "@paperclipai/plugin-sdk";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,6 +123,47 @@ export function activationBindDirs(runtimeDir, agentId) {
 }
 
 /**
+ * Validate the staged per-agent OpenCode configuration and return the
+ * in-container path the managed session must load through OPENCODE_CONFIG.
+ *
+ * Paperclip connection routing passes provider/model configuration in
+ * OPENCODE_CONFIG_CONTENT and may leave OPENCODE_CONFIG empty. OpenCode loads
+ * OPENCODE_CONFIG as an additional merge layer, so pointing it at the staged
+ * file keeps the provider configuration while adding the local agentgateway
+ * MCP bridge. Fail closed if a staged config directory has no enabled bridge
+ * entry: an enrolled sandbox must never silently start without its MCP server.
+ *
+ * @param {string} runtimeDir
+ * @param {{ source: string, target: string }[]} binds
+ * @returns {string | undefined}
+ */
+export function activationOpencodeConfig(runtimeDir, binds) {
+  const configBind = (binds ?? []).find((bind) => bind?.target === join(runtimeDir, "config"));
+  if (configBind === undefined) return undefined;
+  const source = join(configBind.source, "opencode.json");
+  let doc;
+  try {
+    doc = JSON.parse(readFileSync(source, "utf8"));
+  } catch {
+    throwObject("agent_opencode_config_invalid", "staged opencode.json is missing or not valid JSON");
+  }
+  const entry = doc?.mcp?.agentgateway;
+  const command = entry?.command;
+  const environment = entry?.environment;
+  const valid =
+    entry !== null && typeof entry === "object" && !Array.isArray(entry) &&
+    entry.type === "local" && entry.enabled === true &&
+    Array.isArray(command) && command.every((part) => typeof part === "string") &&
+    command.some((part) => part.endsWith("/keycloak-mcp-bridge.js")) &&
+    environment !== null && typeof environment === "object" && !Array.isArray(environment) &&
+    typeof environment.KEYCLOAK_MCP_CONFIG === "string" && environment.KEYCLOAK_MCP_CONFIG.length > 0;
+  if (!valid) {
+    throwObject("agent_opencode_config_invalid", "staged opencode.json must enable the local agentgateway MCP bridge");
+  }
+  return join(runtimeDir, "config", "opencode.json");
+}
+
+/**
  * Write the per-exec environment to a private env-file for `podman exec
  * --env-file`. On the restricted (netns) path the exec runs through `sudo` +
  * the bridge helper, which resets the process environment, so `--env NAME`
@@ -160,6 +201,8 @@ export function createPodmanPlugin(deps = {}) {
   const egress = deps.egress ?? createRealEgress();
   /** Per-attempt egress state, keyed by container name, never persisted. */
   const egressLeases = new Map();
+  /** Per-lease managed OpenCode config path for enrolled agents. */
+  const activationConfigLeases = new Map();
 
   /** Last normalized config per company, used by event-driven cancel cleanup. */
   const companyConfigs = new Map();
@@ -253,6 +296,7 @@ export function createPodmanPlugin(deps = {}) {
         });
       }
       egressLeases.delete(name);
+      activationConfigLeases.delete(name);
     }
   }
 
@@ -323,6 +367,7 @@ export function createPodmanPlugin(deps = {}) {
     } catch (error) {
       firstError = firstError ?? error;
     }
+    activationConfigLeases.delete(containerName);
     if (firstError !== undefined) throw firstError;
   }
 
@@ -582,6 +627,11 @@ export function createPodmanPlugin(deps = {}) {
       const containerName = containerNameFor(params);
       const labels = { driverKey: params.driverKey, runId: params.runId };
 
+      // Resolve the calling agent's activation binds and validate its staged
+      // OpenCode MCP entry before creating any container or egress resource.
+      const activationBinds = activationBindDirs(config.runtimeDir, params.agentId);
+      const opencodeConfigPath = activationOpencodeConfig(config.runtimeDir, activationBinds);
+
       // `none`: no gate, no bridge, no proxy, no env change. `restricted_egress`
       // runs the ordered restricted egress checks before any container exists and fails
       // closed with a typed restricted_egress_* error.
@@ -629,7 +679,7 @@ export function createPodmanPlugin(deps = {}) {
             attemptId: prepared?.attemptId,
             networkName: prepared?.networkName ?? prepared?.bridgeName,
             envFile: envFile?.file,
-            activationBinds: activationBindDirs(config.runtimeDir, params.agentId)
+            activationBinds
           }),
           prepared?.netnsName,
           {
@@ -674,6 +724,10 @@ export function createPodmanPlugin(deps = {}) {
         await removeQuietly(config, containerName);
         await cleanupEgress(config, containerName);
         throwObject("not_running", "container did not reach running state; it was removed");
+      }
+
+      if (opencodeConfigPath !== undefined) {
+        activationConfigLeases.set(containerName, opencodeConfigPath);
       }
 
       return {
@@ -770,11 +824,18 @@ export function createPodmanPlugin(deps = {}) {
       const config = requireConfig(params);
       const containerName = containerNameFromLease(params.lease.providerLeaseId);
       const netnsName = egressLeases.get(containerName)?.netnsName;
+      // Managed OpenCode sessions load provider config from
+      // OPENCODE_CONFIG_CONTENT; point OPENCODE_CONFIG at the agent's staged
+      // MCP entry so OpenCode merges both instead of running without tools.
+      const opencodeConfigPath = activationConfigLeases.get(containerName);
+      const execEnv = opencodeConfigPath === undefined
+        ? params.env
+        : { ...(params.env ?? {}), OPENCODE_CONFIG: opencodeConfigPath };
       // The restricted path runs Podman through `sudo` + the bridge helper,
       // which resets the process environment. Pass the per-exec env through a
       // private --env-file so values (for example the callback bridge token the
       // host supplies per exec) are not dropped before reaching the container.
-      const execEnvFile = netnsName ? await writeExecEnvFile(params.env) : undefined;
+      const execEnvFile = netnsName ? await writeExecEnvFile(execEnv) : undefined;
       let result;
       try {
         result = await runPodman(
@@ -783,14 +844,14 @@ export function createPodmanPlugin(deps = {}) {
             command: params.command,
             args: params.args,
             cwd: params.cwd,
-            env: params.env,
+            env: execEnv,
             envFile: execEnvFile?.file
           }),
           netnsName,
           {
             stdin: params.stdin,
             timeoutMs: params.timeoutMs ?? 120_000,
-            env: params.env
+            env: execEnv
           }
         );
       } finally {

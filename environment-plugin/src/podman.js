@@ -126,27 +126,24 @@ const SANDBOX_HOME_ENV = {
 /**
  * User-namespace flags for a container.
  *
- * The runtime image's USER is `1000:1000` (node). For containers Podman starts
- * in the normal rootless context, pin the mapping to the image uid
- * (`keep-id:uid=1000,gid=1000`) so the sandbox runs as the service account
- * (host uid 999) with no reliance on subordinate ids. Bare `keep-id` maps only
- * the service account's own id and leaves uid 1000 unmapped, so the pin is
+ * The runtime image's USER is `1000:1000` (node). Pin the mapping to the image
+ * uid (`keep-id:uid=1000,gid=1000`) so the sandbox runs as the service account
+ * (host uid 999) in every network profile. Bare `keep-id` maps only the
+ * service account's own id and leaves uid 1000 unmapped, so the pin is
  * required.
  *
- * For the `netns` attach mode the container is created with `--network=host`
- * and every Podman call runs inside the disposable namespace via the root
- * helper (`nsenter --net=... setpriv --reuid ...`). In that nested context a
- * single-mapping keep-id user namespace makes crun's `devpts` mount fail with
- * `mount devpts to dev/pts: Invalid argument` (the tty gid is not mapped). The
- * default rootless mapping already spans the subordinate range the config
- * requires, so omit `--userns` there: the in-container user is still `1000`,
- * Podman just maps it through the subuid range instead.
+ * The same mapping is used on the `netns` attach path (`--network=host` via the
+ * root helper). Keeping it consistent makes the read-only agent config and
+ * secrets binds (owned by the host service account, 0600/0700) appear owned by
+ * container uid 1000 instead of container root, which is what lets the bridge
+ * read its private key under restricted egress. The helper must pass USER for
+ * the service account so keep-id resolves the account's subordinate range;
+ * without it keep-id collapses to a single mapping and crun's devpts mount
+ * fails with `mount devpts to dev/pts: Invalid argument`.
  *
- * @param {string} network
  * @returns {string[]}
  */
-function usernsFlagsFor(network) {
-  if (network === "host") return [];
+function usernsFlags() {
   return ["--userns", "keep-id:uid=1000,gid=1000"];
 }
 
@@ -168,7 +165,7 @@ export function buildCreateArgv(config, identity) {
     "--pull", "never",
     "--name", identity.containerName,
     "--network", network,
-    ...usernsFlagsFor(network),
+    ...usernsFlags(),
     "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges",
     "--read-only",
