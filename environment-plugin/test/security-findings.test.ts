@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPodmanPlugin, activationBindDirs } from "../src/plugin.js";
+import { createPodmanPlugin, activationBindDirs, activationOpencodeConfig } from "../src/plugin.js";
 import { buildCreateArgv } from "../src/podman.js";
 import { buildRollbackAgentPatch } from "../src/rollback.js";
 import { FakePodman, createFakeHostFacts, VALID_CONFIG } from "./support/fakes.js";
@@ -193,4 +193,109 @@ test("rollback restores a prior non-null binding", () => {
   assert.deepEqual(buildRollbackAgentPatch("env-prior-1"), {
     defaultEnvironmentId: "env-prior-1"
   });
+});
+
+test("managed OpenCode sessions receive the staged MCP config through OPENCODE_CONFIG", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pc-opencode-"));
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const configDir = join(root, "agents", agentId, "config");
+  const secretsDir = join(root, "agents", agentId, "secrets");
+  mkdirSync(configDir, { recursive: true, mode: 0o755 });
+  mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(configDir, "opencode.json"),
+    JSON.stringify({
+      mcp: {
+        agentgateway: {
+          type: "local",
+          command: ["node", "/opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js"],
+          environment: { KEYCLOAK_MCP_CONFIG: "/run/paperclip/config/bridge.json" },
+          enabled: true
+        }
+      }
+    })
+  );
+  const config = { ...VALID_CONFIG, runtimeDir: root };
+  const fake = new FakePodman();
+  const plugin = createPodmanPlugin({
+    podmanRunner: fake.runner(),
+    hostFacts: createFakeHostFacts()
+  });
+  const params = {
+    driverKey: "paperclip-podman",
+    companyId: "company-1",
+    environmentId: "environment-1",
+    config,
+    runId: "run-opencode",
+    agentId
+  };
+  try {
+    const lease = await plugin.definition.onEnvironmentAcquireLease(params);
+    const create = fake.calls.find((call) => call.argv[1] === "create");
+    assert.ok(create);
+    const volumes = [];
+    for (let i = 0; i < create.argv.length; i += 1) {
+      if (create.argv[i] === "--volume") volumes.push(create.argv[i + 1]);
+    }
+    assert.deepEqual(volumes, [
+      `${configDir}:${root}/config:ro`,
+      `${secretsDir}:${root}/secrets:ro`
+    ]);
+    const content = JSON.stringify({ provider: { deepseek: {} }, model: "deepseek/deepseek-flash" });
+    const result = await plugin.definition.onEnvironmentExecute({
+      ...params,
+      lease: { providerLeaseId: lease.providerLeaseId, metadata: lease.metadata },
+      command: "/usr/local/bin/opencode",
+      args: ["run", "ping"],
+      env: { OPENCODE_CONFIG: "", OPENCODE_CONFIG_CONTENT: content },
+      timeoutMs: 5000
+    });
+    assert.equal(result.exitCode, 0);
+    const exec = fake.calls.filter((call) => call.argv[1] === "exec").at(-1);
+    assert.ok(exec);
+    assert.equal(exec.options.env.OPENCODE_CONFIG, `${root}/config/opencode.json`);
+    assert.equal(exec.options.env.OPENCODE_CONFIG_CONTENT, content);
+    assert.ok(exec.argv.includes("OPENCODE_CONFIG"));
+    assert.ok(!exec.argv.some((arg) => arg.includes("OPENCODE_CONFIG=")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a staged config tree without the agentgateway MCP bridge fails closed before create", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pc-opencode-bad-"));
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const configDir = join(root, "agents", agentId, "config");
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(join(configDir, "opencode.json"), JSON.stringify({ mcp: {} }));
+  const config = { ...VALID_CONFIG, runtimeDir: root };
+  const fake = new FakePodman();
+  const plugin = createPodmanPlugin({
+    podmanRunner: fake.runner(),
+    hostFacts: createFakeHostFacts()
+  });
+  try {
+    const binds = activationBindDirs(root, agentId);
+    assert.throws(() => activationOpencodeConfig(root, binds), (error) => {
+      assert.equal(error.code, "agent_opencode_config_invalid");
+      return true;
+    });
+    await assert.rejects(
+      plugin.definition.onEnvironmentAcquireLease({
+        driverKey: "paperclip-podman",
+        companyId: "company-1",
+        environmentId: "environment-1",
+        config,
+        runId: "run-opencode-bad",
+        agentId
+      }),
+      (error) => {
+        assert.equal(error.code, "agent_opencode_config_invalid");
+        return true;
+      }
+    );
+    assert.ok(!fake.verbs().includes("create"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
