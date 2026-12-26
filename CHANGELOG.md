@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.1.0](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.5...v1.1.0) (2026-12-26)
+
+
+### Features
+
+* **opencode:** reconcile managed model enrollment across both config layers ([68f646a](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/68f646a111e7b4adb49272dae1c5428f857bf07d))
+* **opencode:** reconcile managed model enrollment across both config layers (REYA-446) ([61d3b1b](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/61d3b1b010d20bd7b9a2193ab28ab14dc14e16a3))
+
+
+### Bug Fixes
+
+* **opencode:** preserve staging CA trust for managed provider requests ([2c5158d](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2c5158d3becc374e0bbdc5187ea735137c55c7a2))
+* **opencode:** reconcile config precedence, aliases and aux calls (REYA-451) ([a98c9c7](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/a98c9c79f469fcccab4dc19457959b1ad947e6cd))
+
+
+### Tests
+
+* **opencode:** include model enrollment doc in public-tree check (REYA-447) ([0b65c26](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/0b65c2693c74352db2434dbbe7c4d7ca6f0fb66b))
+
 ## [1.0.5](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.4...v1.0.5) (2026-12-21)
 
 
