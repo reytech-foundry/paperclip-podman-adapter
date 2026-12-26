@@ -12,13 +12,16 @@
  */
 
 export const AGENTGATEWAY_PROVIDER_ID = "agentgateway";
-export const MANAGED_ALIASES = Object.freeze(["architect", "default"]);
-export const MANAGED_MODELS = Object.freeze(
-  MANAGED_ALIASES.map((alias) => `${AGENTGATEWAY_PROVIDER_ID}/${alias}`)
-);
+export const MODEL_PREFIX = `${AGENTGATEWAY_PROVIDER_ID}/`;
+/** Exact managed alias format; the alias set is accepted from the staged document. */
+export const ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const BUNDLED_PLUGIN_PATH =
   "/opt/keycloak-mcp-helper/dist/plugin/opencode-agentgateway-auth.js";
 export const STAGED_BRIDGE_CONFIG_PATH = "/run/paperclip/config/bridge.json";
+/** Disable OpenCode 1.18.34 project .opencode config and plugin auto-discovery. */
+export const PROJECT_CONFIG_DISABLE_ENV = "OPENCODE_DISABLE_PROJECT_CONFIG";
+export const AUXILIARY_AGENT_NAMES = Object.freeze(["title", "summary", "compaction"]);
+const REQUIRED_FALSE_PROVIDER_OPTIONS = Object.freeze(["timeout", "headerTimeout", "chunkTimeout"]);
 export const OPENCODE_AUTH_PLACEHOLDER = Object.freeze({
   agentgateway: Object.freeze({ type: "api", key: "agentgateway-nonsecret-placeholder" })
 });
@@ -111,8 +114,14 @@ function sanitizeProvider(raw) {
     invalid("staged opencode.json agentgateway provider options must be an object");
   }
   for (const key of Object.keys(provider.options)) {
-    if (key !== "baseURL") {
+    if (key === "baseURL") continue;
+    if (!REQUIRED_FALSE_PROVIDER_OPTIONS.includes(key)) {
       invalid(`staged opencode.json agentgateway provider option ${key} is not allowed`);
+    }
+  }
+  for (const key of REQUIRED_FALSE_PROVIDER_OPTIONS) {
+    if (provider.options[key] !== false) {
+      invalid(`staged opencode.json agentgateway provider option ${key} must be false`);
     }
   }
   const baseURL = validateGatewayBaseUrl(provider.options.baseURL);
@@ -120,12 +129,14 @@ function sanitizeProvider(raw) {
     invalid("staged opencode.json agentgateway provider models must be an object");
   }
   const modelKeys = Object.keys(provider.models).sort();
-  if (modelKeys.length !== MANAGED_ALIASES.length ||
-      modelKeys.some((alias, index) => alias !== [...MANAGED_ALIASES].sort()[index])) {
-    invalid("staged opencode.json must expose exactly the managed aliases architect and default");
+  if (modelKeys.length === 0) {
+    invalid("staged opencode.json must expose at least one exact managed alias");
   }
   const models = {};
-  for (const alias of MANAGED_ALIASES) {
+  for (const alias of modelKeys) {
+    if (!ALIAS_PATTERN.test(alias)) {
+      invalid(`staged opencode.json model alias ${alias} must match the exact managed alias format`);
+    }
     const model = provider.models[alias];
     if (!isPlainObject(model)) {
       invalid(`staged opencode.json model ${alias} must be an object`);
@@ -142,7 +153,12 @@ function sanitizeProvider(raw) {
   return {
     npm: "@ai-sdk/openai-compatible",
     name: provider.name,
-    options: { baseURL },
+    options: {
+      baseURL,
+      timeout: false,
+      headerTimeout: false,
+      chunkTimeout: false
+    },
     models
   };
 }
@@ -166,9 +182,13 @@ function validatePluginList(raw) {
   return [[pluginPath, { configPath: STAGED_BRIDGE_CONFIG_PATH }]];
 }
 
-function selectedModelOf(doc) {
-  if (typeof doc.model !== "string" || !MANAGED_MODELS.includes(doc.model)) {
-    invalid("staged opencode.json model must be agentgateway/architect or agentgateway/default");
+function selectedModelOf(doc, aliases) {
+  if (typeof doc.model !== "string" || !doc.model.startsWith(MODEL_PREFIX)) {
+    invalid("staged opencode.json model must be agentgateway/<exact-staged-alias>");
+  }
+  const alias = doc.model.slice(MODEL_PREFIX.length);
+  if (!aliases.includes(alias)) {
+    invalid("staged opencode.json model must select an exact staged managed alias");
   }
   if (doc.small_model !== undefined && doc.small_model !== doc.model) {
     invalid("staged opencode.json small_model must match the selected managed model");
@@ -187,6 +207,21 @@ function selectedModelOf(doc) {
     }
   }
   return doc.model;
+}
+
+function validateAuxiliaryCallsDisabled(doc) {
+  if (!isPlainObject(doc.agent)) {
+    invalid("staged opencode.json must disable automatic auxiliary agents");
+  }
+  for (const name of AUXILIARY_AGENT_NAMES) {
+    const entry = doc.agent[name];
+    if (!isPlainObject(entry) || entry.disable !== true) {
+      invalid(`staged opencode.json agent.${name}.disable must be true`);
+    }
+  }
+  if (!isPlainObject(doc.compaction) || doc.compaction.auto !== false) {
+    invalid("staged opencode.json compaction.auto must be false");
+  }
 }
 
 /**
@@ -217,11 +252,14 @@ export function inspectStagedOpencodeConfig(doc, options = {}) {
   }
   const provider = sanitizeProvider(doc.provider);
   const plugin = validatePluginList(doc.plugin);
-  const selectedModel = selectedModelOf(doc);
+  const aliases = Object.keys(provider.models).sort();
+  const selectedModel = selectedModelOf(doc, aliases);
+  validateAuxiliaryCallsDisabled(doc);
   return {
     featureOn: true,
     mcp,
     ...(stagingCaPath ? { stagingCaPath } : {}),
+    aliases,
     selectedModel,
     provider: { [AGENTGATEWAY_PROVIDER_ID]: provider },
     plugin
@@ -255,8 +293,12 @@ function reconcileAgentGroup(group, selectedModel) {
 /**
  * Reconcile the later-merged Paperclip OPENCODE_CONFIG_CONTENT layer (and the
  * per-exec env) with a feature-on staged config. Feature-off returns the env
- * unchanged. Saved direct providers, credentials, arbitrary models, agent/mode
- * overrides and plugin overrides cannot bypass the gateway facade.
+ * unchanged. The reconciled content is always emitted, even when Paperclip
+ * supplied none, so a repository .opencode config cannot win by being loaded
+ * later; OPENCODE_DISABLE_PROJECT_CONFIG stops OpenCode 1.18.34 from loading
+ * project .opencode config/plugin auto-discovery at all. Saved direct
+ * providers, credentials, arbitrary models, agent/mode overrides, plugin
+ * overrides and auxiliary-call enablement cannot bypass the gateway facade.
  */
 export function reconcileOpencodeExecEnv(env, inspection) {
   if (!inspection || inspection.featureOn !== true) {
@@ -271,34 +313,34 @@ export function reconcileOpencodeExecEnv(env, inspection) {
   }
   next.OPENCODE_AUTH_CONTENT = OPENCODE_AUTH_CONTENT;
   next.OPENCODE_MODEL = selectedModel;
+  next[PROJECT_CONFIG_DISABLE_ENV] = "1";
   if (inspection.stagingCaPath) {
     next.NODE_EXTRA_CA_CERTS = inspection.stagingCaPath;
   }
 
   const rawContent = input.OPENCODE_CONFIG_CONTENT;
-  if (rawContent === undefined || rawContent === null || rawContent === "") {
-    return next;
-  }
-  if (typeof rawContent !== "string") {
-    throw new OpencodeConfigError(
-      "agent_opencode_config_invalid",
-      "OPENCODE_CONFIG_CONTENT must be a JSON string"
-    );
-  }
-  let content;
-  try {
-    content = JSON.parse(rawContent);
-  } catch {
-    throw new OpencodeConfigError(
-      "agent_opencode_config_invalid",
-      "OPENCODE_CONFIG_CONTENT is not valid JSON"
-    );
-  }
-  if (!isPlainObject(content)) {
-    throw new OpencodeConfigError(
-      "agent_opencode_config_invalid",
-      "OPENCODE_CONFIG_CONTENT must be a JSON object"
-    );
+  let content = {};
+  if (rawContent !== undefined && rawContent !== null && rawContent !== "") {
+    if (typeof rawContent !== "string") {
+      throw new OpencodeConfigError(
+        "agent_opencode_config_invalid",
+        "OPENCODE_CONFIG_CONTENT must be a JSON string"
+      );
+    }
+    try {
+      content = JSON.parse(rawContent);
+    } catch {
+      throw new OpencodeConfigError(
+        "agent_opencode_config_invalid",
+        "OPENCODE_CONFIG_CONTENT is not valid JSON"
+      );
+    }
+    if (!isPlainObject(content)) {
+      throw new OpencodeConfigError(
+        "agent_opencode_config_invalid",
+        "OPENCODE_CONFIG_CONTENT must be a JSON object"
+      );
+    }
   }
 
   const reconciled = { ...content };
@@ -310,24 +352,34 @@ export function reconcileOpencodeExecEnv(env, inspection) {
   reconciled.plugin = structuredClone(inspection.plugin);
   reconciled.model = selectedModel;
   reconciled.small_model = selectedModel;
-  if (reconciled.agent !== undefined) {
-    reconciled.agent = reconcileAgentGroup(reconciled.agent, selectedModel);
+  let agent = reconcileAgentGroup(content.agent, selectedModel) ?? {};
+  for (const name of AUXILIARY_AGENT_NAMES) {
+    const existing = isPlainObject(agent[name]) ? agent[name] : {};
+    agent[name] = { ...existing, disable: true };
   }
-  if (reconciled.mode !== undefined) {
-    reconciled.mode = reconcileAgentGroup(reconciled.mode, selectedModel);
+  reconciled.agent = agent;
+  if (content.mode !== undefined) {
+    reconciled.mode = reconcileAgentGroup(content.mode, selectedModel);
   }
-  if (reconciled.mcp !== undefined) {
-    if (!isPlainObject(reconciled.mcp)) {
-      throw new OpencodeConfigError(
-        "agent_opencode_config_invalid",
-        "OPENCODE_CONFIG_CONTENT mcp config must be an object"
-      );
-    }
-    reconciled.mcp = {
-      ...reconciled.mcp,
-      agentgateway: structuredClone(inspection.mcp)
-    };
+  const compaction = content.compaction === undefined ? {} : content.compaction;
+  if (!isPlainObject(compaction)) {
+    throw new OpencodeConfigError(
+      "agent_opencode_config_invalid",
+      "OPENCODE_CONFIG_CONTENT compaction config must be an object"
+    );
   }
+  reconciled.compaction = { ...compaction, auto: false };
+  const mcp = content.mcp === undefined ? {} : content.mcp;
+  if (!isPlainObject(mcp)) {
+    throw new OpencodeConfigError(
+      "agent_opencode_config_invalid",
+      "OPENCODE_CONFIG_CONTENT mcp config must be an object"
+    );
+  }
+  reconciled.mcp = {
+    ...mcp,
+    agentgateway: structuredClone(inspection.mcp)
+  };
   next.OPENCODE_CONFIG_CONTENT = JSON.stringify(reconciled);
   return next;
 }
