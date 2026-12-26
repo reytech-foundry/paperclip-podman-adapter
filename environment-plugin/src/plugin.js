@@ -154,7 +154,14 @@ function readStagedOpencodeConfig(runtimeDir, binds) {
   }
   let inspection;
   try {
-    inspection = inspectStagedOpencodeConfig(doc);
+    const caPath = join(configBind.source, "staging-ca-roots.pem");
+    let stagingCaPath;
+    try {
+      if (lstatSync(caPath).isFile()) stagingCaPath = "/run/paperclip/config/staging-ca-roots.pem";
+    } catch {
+      stagingCaPath = undefined;
+    }
+    inspection = inspectStagedOpencodeConfig(doc, { stagingCaPath });
   } catch (error) {
     if (error instanceof OpencodeConfigError) throwObject(error.code, error.message);
     throw error;

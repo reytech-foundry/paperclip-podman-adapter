@@ -48,6 +48,10 @@ Both layers enforce:
   `OPENCODE_CONFIG_CONTENT` are removed, not merged. Unrelated settings such
   as theme, keybinds and other MCP servers are preserved, and the staged local
   `agentgateway` MCP bridge entry cannot be replaced by saved configuration.
+- When the per-agent staged config tree contains `staging-ca-roots.pem`, the
+  adapter sets `NODE_EXTRA_CA_CERTS=/run/paperclip/config/staging-ca-roots.pem`
+  for the provider process so the native fetch trusts the staging gateway CA;
+  no TLS verification is disabled.
 - `OPENCODE_AUTH_CONTENT` is set to the documented non-secret placeholder
   `{"agentgateway":{"type":"api","key":"agentgateway-nonsecret-placeholder"}}`
   so OpenCode invokes the plugin `auth.loader`; no real provider key or

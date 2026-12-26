@@ -194,9 +194,13 @@ function selectedModelOf(doc) {
  * Feature-off documents are the v1.1.4 MCP-only shape and return featureOn:false
  * so the adapter preserves existing behavior exactly.
  */
-export function inspectStagedOpencodeConfig(doc) {
+export function inspectStagedOpencodeConfig(doc, options = {}) {
   if (!isPlainObject(doc)) invalid("staged opencode.json must be a JSON object");
   const mcp = validateMcp(doc);
+  const stagingCaPath =
+    options.stagingCaPath === "/run/paperclip/config/staging-ca-roots.pem"
+      ? options.stagingCaPath
+      : undefined;
   const featureMarkers = [
     doc.enabled_providers !== undefined,
     doc.provider !== undefined,
@@ -217,6 +221,7 @@ export function inspectStagedOpencodeConfig(doc) {
   return {
     featureOn: true,
     mcp,
+    ...(stagingCaPath ? { stagingCaPath } : {}),
     selectedModel,
     provider: { [AGENTGATEWAY_PROVIDER_ID]: provider },
     plugin
@@ -266,6 +271,9 @@ export function reconcileOpencodeExecEnv(env, inspection) {
   }
   next.OPENCODE_AUTH_CONTENT = OPENCODE_AUTH_CONTENT;
   next.OPENCODE_MODEL = selectedModel;
+  if (inspection.stagingCaPath) {
+    next.NODE_EXTRA_CA_CERTS = inspection.stagingCaPath;
+  }
 
   const rawContent = input.OPENCODE_CONFIG_CONTENT;
   if (rawContent === undefined || rawContent === null || rawContent === "") {

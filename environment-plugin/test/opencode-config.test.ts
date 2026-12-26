@@ -151,6 +151,14 @@ test("OPENCODE_CONFIG_CONTENT is reconciled for global, small, per-agent, mode a
   assert.ok(!JSON.stringify(content).includes("sk-deepseek"));
 });
 
+test("feature-on reconciliation preserves staging CA trust without disclosing tokens", () => {
+  const inspection = { ...inspectStagedOpencodeConfig(featureOnDoc()), stagingCaPath: "/run/paperclip/config/staging-ca-roots.pem" };
+  const env = reconcileOpencodeExecEnv({ OPENCODE_CONFIG_CONTENT: "{}" }, inspection);
+  assert.equal(env.NODE_EXTRA_CA_CERTS, "/run/paperclip/config/staging-ca-roots.pem");
+  const noStaging = reconcileOpencodeExecEnv({ OPENCODE_CONFIG_CONTENT: "{}" }, inspectStagedOpencodeConfig(featureOnDoc()));
+  assert.equal(noStaging.NODE_EXTRA_CA_CERTS, undefined);
+});
+
 test("feature-on execute passes reconciled env and auth placeholder to the sandbox", async () => {
   const root = mkdtempSync(join(tmpdir(), "pc-opencode-llm-"));
   const agentId = "11111111-1111-4111-8111-111111111111";
