@@ -21,6 +21,11 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateConfig, PINNED_IMAGE_DIGEST } from "./config.js";
 import { createRealEgress } from "./egress.js";
+import {
+  inspectStagedOpencodeConfig,
+  OpencodeConfigError,
+  reconcileOpencodeExecEnv
+} from "./opencodeConfig.js";
 import { createRealHostFacts } from "./host-facts.js";
 import {
   buildAttemptLabelInspectArgv,
@@ -137,7 +142,7 @@ export function activationBindDirs(runtimeDir, agentId) {
  * @param {{ source: string, target: string }[]} binds
  * @returns {string | undefined}
  */
-export function activationOpencodeConfig(runtimeDir, binds) {
+function readStagedOpencodeConfig(runtimeDir, binds) {
   const configBind = (binds ?? []).find((bind) => bind?.target === join(runtimeDir, "config"));
   if (configBind === undefined) return undefined;
   const source = join(configBind.source, "opencode.json");
@@ -147,20 +152,21 @@ export function activationOpencodeConfig(runtimeDir, binds) {
   } catch {
     throwObject("agent_opencode_config_invalid", "staged opencode.json is missing or not valid JSON");
   }
-  const entry = doc?.mcp?.agentgateway;
-  const command = entry?.command;
-  const environment = entry?.environment;
-  const valid =
-    entry !== null && typeof entry === "object" && !Array.isArray(entry) &&
-    entry.type === "local" && entry.enabled === true &&
-    Array.isArray(command) && command.every((part) => typeof part === "string") &&
-    command.some((part) => part.endsWith("/keycloak-mcp-bridge.js")) &&
-    environment !== null && typeof environment === "object" && !Array.isArray(environment) &&
-    typeof environment.KEYCLOAK_MCP_CONFIG === "string" && environment.KEYCLOAK_MCP_CONFIG.length > 0;
-  if (!valid) {
-    throwObject("agent_opencode_config_invalid", "staged opencode.json must enable the local agentgateway MCP bridge");
+  let inspection;
+  try {
+    inspection = inspectStagedOpencodeConfig(doc);
+  } catch (error) {
+    if (error instanceof OpencodeConfigError) throwObject(error.code, error.message);
+    throw error;
   }
-  return join(runtimeDir, "config", "opencode.json");
+  return {
+    path: join(runtimeDir, "config", "opencode.json"),
+    inspection
+  };
+}
+
+export function activationOpencodeConfig(runtimeDir, binds) {
+  return readStagedOpencodeConfig(runtimeDir, binds)?.path;
 }
 
 /**
@@ -630,7 +636,8 @@ export function createPodmanPlugin(deps = {}) {
       // Resolve the calling agent's activation binds and validate its staged
       // OpenCode MCP entry before creating any container or egress resource.
       const activationBinds = activationBindDirs(config.runtimeDir, params.agentId);
-      const opencodeConfigPath = activationOpencodeConfig(config.runtimeDir, activationBinds);
+      const opencodeActivation = readStagedOpencodeConfig(config.runtimeDir, activationBinds);
+      const opencodeConfigPath = opencodeActivation?.path;
 
       // `none`: no gate, no bridge, no proxy, no env change. `restricted_egress`
       // runs the ordered restricted egress checks before any container exists and fails
@@ -726,8 +733,8 @@ export function createPodmanPlugin(deps = {}) {
         throwObject("not_running", "container did not reach running state; it was removed");
       }
 
-      if (opencodeConfigPath !== undefined) {
-        activationConfigLeases.set(containerName, opencodeConfigPath);
+      if (opencodeActivation !== undefined) {
+        activationConfigLeases.set(containerName, opencodeActivation);
       }
 
       return {
@@ -827,10 +834,20 @@ export function createPodmanPlugin(deps = {}) {
       // Managed OpenCode sessions load provider config from
       // OPENCODE_CONFIG_CONTENT; point OPENCODE_CONFIG at the agent's staged
       // MCP entry so OpenCode merges both instead of running without tools.
-      const opencodeConfigPath = activationConfigLeases.get(containerName);
+      const opencodeActivation = activationConfigLeases.get(containerName);
+      const opencodeConfigPath = opencodeActivation?.path;
+      let reconciledEnv = params.env;
+      if (opencodeActivation !== undefined) {
+        try {
+          reconciledEnv = reconcileOpencodeExecEnv(params.env, opencodeActivation.inspection);
+        } catch (error) {
+          if (error instanceof OpencodeConfigError) throwObject(error.code, error.message);
+          throw error;
+        }
+      }
       const execEnv = opencodeConfigPath === undefined
-        ? params.env
-        : { ...(params.env ?? {}), OPENCODE_CONFIG: opencodeConfigPath };
+        ? reconciledEnv
+        : { ...(reconciledEnv ?? {}), OPENCODE_CONFIG: opencodeConfigPath };
       // The restricted path runs Podman through `sudo` + the bridge helper,
       // which resets the process environment. Pass the per-exec env through a
       // private --env-file so values (for example the callback bridge token the

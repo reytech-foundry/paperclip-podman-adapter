@@ -118,7 +118,7 @@ function buildShProgram() {
     "set -euo pipefail",
     'source "$BUILD_SH"',
     "fetch_opencode() { :; }",
-    "fetch_helper() { mkdir -p \"$1/helper/dist/bin\"; : > \"$1/helper/dist/bin/keycloak-mcp-bridge.js\"; }",
+    "fetch_helper() { mkdir -p \"$1/helper/dist/bin\" \"$1/helper/dist/plugin\"; : > \"$1/helper/dist/bin/keycloak-mcp-bridge.js\"; : > \"$1/helper/dist/plugin/opencode-agentgateway-auth.js\"; }",
     "podman() {",
     '  case "$1" in',
     "    image)",
