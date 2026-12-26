@@ -1,5 +1,5 @@
 # x-release-please-start-version
-image=ghcr.io/reytech-foundry/paperclip-podman-runtime:v1.1.0
+image=ghcr.io/reytech-foundry/paperclip-podman-runtime:v1.1.1
 # x-release-please-end
 digest=sha256:72c48bb10b6cbad4bd001d1085fe2522093360991a5863c27e0542ded03a4d56
 local_image_digest=sha256:1716c6907ed7188b6c8ade031c3e6fe6b020dea2f4b31af7c9a25c8826ef5bd2
