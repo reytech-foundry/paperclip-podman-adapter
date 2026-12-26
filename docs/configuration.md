@@ -31,6 +31,15 @@ When `networkMode: restricted_egress`, a `restrictedEgress` block is required:
 manifest (`environment-plugin/plugin.manifest.json`). Paths are absolute and
 operator-owned; shell-like or relative paths are refused.
 
+## OpenCode model enrollment
+
+Managed sessions load the staged `opencode.json` via `OPENCODE_CONFIG` and
+Paperclip's later-merged `OPENCODE_CONFIG_CONTENT`. Feature-off keeps the
+v1.1.4 MCP-only behavior. When the staged config enables the `agentgateway`
+model facade, the adapter reconciles both layers to the identity's selected
+managed alias and strips direct providers, credentials and plugin overrides.
+See [opencode-model-enrollment.md](opencode-model-enrollment.md).
+
 ## Refused options
 
 Any option that would widen the container profile (privileged, capability add,

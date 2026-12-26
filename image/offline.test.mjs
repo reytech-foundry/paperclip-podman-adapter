@@ -118,7 +118,7 @@ function buildShProgram() {
     "set -euo pipefail",
     'source "$BUILD_SH"',
     "fetch_opencode() { :; }",
-    "fetch_helper() { mkdir -p \"$1/helper/dist/bin\"; : > \"$1/helper/dist/bin/keycloak-mcp-bridge.js\"; }",
+    "fetch_helper() { mkdir -p \"$1/helper/dist/bin\" \"$1/helper/dist/plugin\"; : > \"$1/helper/dist/bin/keycloak-mcp-bridge.js\"; : > \"$1/helper/dist/plugin/opencode-agentgateway-auth.js\"; }",
     "podman() {",
     '  case "$1" in',
     "    image)",
@@ -315,7 +315,7 @@ test("public tree omits internal, reference, hotfix and vendored-helper material
   const docs = await import("node:fs").then((m) =>
     m.readdirSync(resolve(repoRoot, "docs")).sort()
   );
-  assert.deepEqual(docs, ["configuration.md", "installation.md", "networking.md", "runtime-image.md"]);
+  assert.deepEqual(docs, ["configuration.md", "installation.md", "networking.md", "opencode-model-enrollment.md", "runtime-image.md"]);
 });
 
 test("pin-profile rewrites only the runtime image pin", async () => {

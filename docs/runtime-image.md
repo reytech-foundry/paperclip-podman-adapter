@@ -21,6 +21,10 @@ executable in this product; there is no host OpenCode installation.
   identity and installed inventory; helper-release synchronization updates
   every helper field from the independently verified helper release and
   rebuilds the image in a reviewed pull request.
+- The helper tarball must also carry the bundled offline OpenCode auth plugin
+  (`dist/plugin/opencode-agentgateway-auth.js`); `image/build.sh` and the
+  Containerfile fail closed when it is missing or cannot be imported offline.
+  See [opencode-model-enrollment.md](opencode-model-enrollment.md).
 - No host OpenCode, no vendored helper copy, no bridge source in this repo.
 
 ## Build and release
