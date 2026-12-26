@@ -315,7 +315,7 @@ test("public tree omits internal, reference, hotfix and vendored-helper material
   const docs = await import("node:fs").then((m) =>
     m.readdirSync(resolve(repoRoot, "docs")).sort()
   );
-  assert.deepEqual(docs, ["configuration.md", "installation.md", "networking.md", "runtime-image.md"]);
+  assert.deepEqual(docs, ["configuration.md", "installation.md", "networking.md", "opencode-model-enrollment.md", "runtime-image.md"]);
 });
 
 test("pin-profile rewrites only the runtime image pin", async () => {
