@@ -165,6 +165,13 @@ for (const [key, re] of helperPinChecks) {
 if (cf.includes("COPY helper/ /opt/keycloak-mcp-helper/")) {
   ok("helper installed only at /opt/keycloak-mcp-helper/");
 } else fail("helper install", "Containerfile must COPY staged helper/ only to /opt/keycloak-mcp-helper/");
+for (const marker of [
+  "/opt/keycloak-mcp-helper/dist/plugin/opencode-agentgateway-auth.js",
+  "p.default?.server"
+]) {
+  if (cf.includes(marker)) ok(`bundled OpenCode auth plugin marker present: ${marker}`);
+  else fail("bundled auth plugin", `Containerfile must validate the helper OpenCode auth plugin (${marker})`);
+}
 if (build.includes("HELPER_TARBALL_SHA256") && build.includes("sha256sum")) {
   ok("build.sh verifies the pinned helper tarball before staging");
 } else fail("helper verification", "build.sh must verify HELPER_TARBALL_SHA256");
