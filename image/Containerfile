@@ -86,10 +86,12 @@ RUN chmod 0755 /usr/local/bin/opencode \
 COPY helper/ /opt/keycloak-mcp-helper/
 RUN set -eux; \
     test -s /opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js; \
+    test -s /opt/keycloak-mcp-helper/dist/plugin/opencode-agentgateway-auth.js; \
     chmod -R a+rX /opt/keycloak-mcp-helper; \
     chmod 0755 /opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js; \
     out="$(KEYCLOAK_MCP_CONFIG= node /opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js 2>&1 || true)"; \
-    printf '%s\n' "$out" | grep -q '"code":"CONFIG_MISSING"'
+    printf '%s\n' "$out" | grep -q '"code":"CONFIG_MISSING"'; \
+    node --input-type=module -e "const p = await import('file:///opt/keycloak-mcp-helper/dist/plugin/opencode-agentgateway-auth.js'); if (typeof p.default?.server !== 'function') process.exit(1);"
 
 # The five manifest mount targets must exist as directories so Podman binds a
 # directory, never a file. They are empty; the adapter replaces them at run.

@@ -265,10 +265,11 @@ test("netns attach uses --network host and runs create/start/exec through the he
   assert.equal(create.argv[create.argv.indexOf("--netns") + 1], ATTEMPT);
   assert.equal(create.argv[create.argv.indexOf("--network") + 1], "host");
   assert.ok(!create.argv.includes("--dns"), "host networking must not set --dns");
-  // Under the root helper a single-mapping keep-id user namespace makes crun's
-  // devpts mount fail (`mount devpts to dev/pts: Invalid argument`). The netns
-  // path must rely on the default rootless (subuid) mapping instead.
-  assert.ok(!create.argv.includes("--userns"), "netns attach must not pin keep-id userns");
+  // The netns path pins the same keep-id mapping as every other profile so
+  // the host service-owned config/secrets binds appear owned by container uid
+  // 1000. The helper passes USER for the service account so the subordinate
+  // range is mapped and crun's devpts mount succeeds.
+  assert.equal(create.argv[create.argv.indexOf("--userns") + 1], "keep-id:uid=1000,gid=1000");
   assert.equal(create.argv[create.argv.indexOf("--cap-drop") + 1], "ALL");
   assert.ok(create.argv.includes("--read-only"));
   const envFlag = create.argv.indexOf("--env-file");

@@ -180,6 +180,8 @@ fetch_helper() {
   tar -xzf "$tgz" -C "$ctx/helper" --strip-components=1
   [[ -s "$ctx/helper/dist/bin/keycloak-mcp-bridge.js" ]] \
     || die "helper tarball does not contain the compiled bridge entrypoint"
+  [[ -s "$ctx/helper/dist/plugin/opencode-agentgateway-auth.js" ]] \
+    || die "helper tarball does not contain the bundled OpenCode auth plugin"
   note "helper ${HELPER_VERSION} verified (sha256 ${HELPER_TARBALL_SHA256})"
 }
 

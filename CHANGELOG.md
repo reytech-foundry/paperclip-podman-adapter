@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.1.1](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.0...v1.1.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **helper:** sync keycloak-mcp-helper 1.1.0 ([8c01166](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/8c01166b33b9b575d46f59495ba100b583594b64))
+* **helper:** sync keycloak-mcp-helper 1.1.0 ([2c01e2d](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2c01e2d3a1c8b7e8ca88a664b1fabec56ca136e5))
+
+## [1.1.0](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.5...v1.1.0) (2026-12-26)
+
+
+### Features
+
+* **opencode:** reconcile managed model enrollment across both config layers ([68f646a](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/68f646a111e7b4adb49272dae1c5428f857bf07d))
+* **opencode:** reconcile managed model enrollment across both config layers (REYA-446) ([61d3b1b](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/61d3b1b010d20bd7b9a2193ab28ab14dc14e16a3))
+
+
+### Bug Fixes
+
+* **opencode:** preserve staging CA trust for managed provider requests ([2c5158d](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2c5158d3becc374e0bbdc5187ea735137c55c7a2))
+* **opencode:** reconcile config precedence, aliases and aux calls (REYA-451) ([a98c9c7](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/a98c9c79f469fcccab4dc19457959b1ad947e6cd))
+
+
+### Tests
+
+* **opencode:** include model enrollment doc in public-tree check (REYA-447) ([0b65c26](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/0b65c2693c74352db2434dbbe7c4d7ca6f0fb66b))
+
+## [1.0.5](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.4...v1.0.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **bridge:** wire managed OpenCode MCP config and keep-id credentials ([ffb548b](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ffb548bc303bfe2bce1fad1c59c107a33879691a))
+* **bridge:** wire managed OpenCode MCP config and keep-id credentials ([7532bbe](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/7532bbe6699ea8ad1d966d8eebdd8fc26757dd76))
+
+## [1.0.4](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.3...v1.0.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* **helper:** sync keycloak-mcp-helper 1.0.1 ([933a323](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/933a323acc2f32949edc3c9d361dd406b1d79233))
+* **helper:** sync keycloak-mcp-helper 1.0.1 ([9d5d264](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/9d5d264680bdc42b471972de18c46f111a155eff))
+
 ## [1.0.3](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.0.2...v1.0.3) (2026-12-20)
 
 
