@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.3](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.2...v1.1.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **helper:** sync keycloak-mcp-helper 1.1.1 ([2c03862](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2c03862d7ec60c539a361cf71213f56c1ba68e50))
+* **helper:** sync keycloak-mcp-helper 1.1.1 ([d0883a3](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/d0883a3a03e1d09cd8c151f2d7a8ad581d67cbcf))
+
 ## [1.1.2](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.1...v1.1.2) (2026-12-27)
 
 
