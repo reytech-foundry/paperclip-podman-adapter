@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.2](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.1...v1.1.2) (2026-12-27)
+
+
+### Miscellaneous Chores
+
+* **deps:** bump actions/checkout from 4.2.2 to 7.0.1 ([ae96ded](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ae96ded916f99fc3b88ebd6e8a297a4fcd73970f))
+* **deps:** bump actions/setup-node from 4.4.0 to 7.2.0 ([9576913](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/95769131c7df1f0393d5d3c6bc665c3166a27fd1))
+
 ## [1.1.1](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.0...v1.1.1) (2026-12-26)
 
 
