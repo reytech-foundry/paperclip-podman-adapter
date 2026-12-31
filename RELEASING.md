@@ -85,8 +85,23 @@ and no auto-merge:
 - `Pinned actions and no-overwrite`
 - `Checks / Plugin, image, supply-chain and archive checks` — plugin tests from
   the lockfile, offline image/build-lock/Containerfile checks, SLSA and
-  release-tool negative tests, `image/build.sh --verify`, source/secret scans,
-  and the deterministic twice-built plugin archive
+  release-tool negative tests, the publication gate, `image/build.sh --verify`,
+  source/secret scans, and the deterministic twice-built plugin archive
+
+### Publication gate
+
+`.github/scripts/publication-gate.mjs` runs as a step inside the required check
+for pull requests and branch pushes. It scans only proposed new commits and the
+files they touch for generic secret patterns and operator-supplied tenant
+reference terms; existing history and already-merged content are never scanned,
+rewritten or touched. Operators supply the newline-separated literal denylist
+through the repository secret `PUBLICATION_DENYLIST` (blank lines and `#`
+comments are ignored). The value is never committed; the gate fails closed when
+the secret is missing or empty and on any proposed line, path, touched file or
+commit message that matches. Findings print only path/line and rule identifiers,
+never the matched value or denylist term. Issue identifiers such as `REYA-591`
+remain allowed in commit messages and comments. Pull requests use
+`.github/pull_request_template.md` for the public-repository hygiene checklist.
 
 A failed, missing, cancelled, or stale required check blocks merge.
 
