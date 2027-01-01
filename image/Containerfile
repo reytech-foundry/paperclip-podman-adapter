@@ -52,6 +52,14 @@ ENV HOME=/tmp \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
+# Buildah bind-mounts the host resolver over /etc/resolv.conf for network-enabled
+# RUN steps and leaves an empty mountpoint whose permissions depend on the OCI
+# runtime or isolation mode (crun, runc and chroot differ). Pre-create a
+# deterministic empty file so no host- or runtime-specific mountpoint metadata
+# enters a layer; at run time Podman mounts the container's own resolver over
+# it, and the adapter runs the container with --network none.
+COPY resolv.conf /etc/resolv.conf
+
 # Minimal required tools. busybox supplies /bin/sh; git and CA roots are the
 # only additions, each pinned to an exact apk version. `apk add name=version`
 # fails closed if a pin is absent from the pinned Alpine release index; the

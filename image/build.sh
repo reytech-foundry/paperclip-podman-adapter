@@ -284,6 +284,7 @@ build() {
 
   fetch_opencode "$ctx"
   install -m 0644 "$containerfile" "$ctx/Containerfile"
+  install -m 0644 /dev/null "$ctx/resolv.conf"
   fetch_helper "$ctx"
   fetch_glibc_runtime "$ctx"
   fetch_tools "$ctx"
