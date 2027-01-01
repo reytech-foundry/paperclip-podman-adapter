@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.3.0](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.2.0...v1.3.0) (2027-01-01)
+
+
+### Features
+
+* **security:** add future-change publication gate (REYA-591) ([0bfd1fc](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/0bfd1fc23bb44f0ca1eafbec2fcdff98c230fe0a))
+
+
+### Bug Fixes
+
+* **image:** pre-create resolv.conf so apk layer is reproducible (REYA-582) ([1b48d2f](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/1b48d2f9358c4c9095bf3b24a66f89bba2b8e0c8))
+* **image:** pre-create resolv.conf so the apk layer is reproducible ([b4a8943](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/b4a8943c40e9314cfa799ab257aad81e8bbf7a7b))
+* **security:** exempt systemd unit paths from email scan ([d5edb04](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/d5edb04c84f6f2b1d29f294c56d68077289aa831))
+* **security:** exempt systemd unit paths from email scan (REYA-582) ([ec2f9b4](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/ec2f9b4054237f2333952f759a76899f6da546cd))
+
+
+### Code Refactoring
+
+* **security:** drop publication denylist secret for built-in tenant rules (REYA-591) ([6ebb93f](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/6ebb93ffaf24de05405e15c04f3745d3435d855c))
+
+
+### Continuous Integration
+
+* **security:** remove publication denylist secret handoff (REYA-591) ([2d1a0c5](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2d1a0c55416da441f15b3c67fa575e2f1d5f95dc))
+* **security:** run publication gate tests in dedicated step (REYA-591) ([f4fbfb6](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/f4fbfb62f35b07d7b9fc7d6dc0d8a952ea99b2cb))
+
 ## [1.2.0](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.4...v1.2.0) (2027-01-01)
 
 
