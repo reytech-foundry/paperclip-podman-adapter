@@ -133,6 +133,25 @@ test("publication gate fails a tenant email without echoing its value", () => {
   }
 });
 
+test("publication gate allows systemd cgroup unit paths that resemble email addresses", () => {
+  const repo = makeRepo();
+  try {
+    const base = commit(repo, "chore: base", { "README.md": "# Example\n" });
+    const head = commit(repo, "docs: add cgroup example", {
+      "docs/cgroup.md": [
+        "cgroupRoot: /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/paperclip.service",
+        "container unit: user@1001.service",
+        "",
+      ].join("\n"),
+    });
+    const result = runGate(repo, base, head);
+    assert.equal(result.status, 0, output(result));
+    assert.match(output(result), /publication_gate=pass/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("publication gate fails a private repository URL without echoing its value", () => {
   const repo = makeRepo();
   try {
