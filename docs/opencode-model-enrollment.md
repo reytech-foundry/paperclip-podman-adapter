@@ -54,9 +54,15 @@ Both layers enforce:
   `["/opt/keycloak-mcp-helper/dist/plugin/opencode-agentgateway-auth.js",
   {"configPath": "/run/paperclip/config/bridge.json"}]`; any other plugin or
   override is refused/replaced.
-- Global `model`, `small_model`, every `agent` entry model, every legacy `mode`
-  entry model, and saved Paperclip model selections all resolve to the
-  identity's selected managed alias (`agentgateway/<exact-staged-alias>`).
+- The staged facade model keys are the identity's authorized alias set. The
+  staged `model` is the identity's default selection. Global `model`,
+  `small_model`, every `agent` entry model, every legacy `mode` entry model and
+  saved Paperclip model selections (`OPENCODE_MODEL`) may select any authorized
+  alias in that staged set; an unspecified selection keeps the identity default
+  (or the resolved global selection for nested agent/mode entries). Every
+  selection outside the staged authorized set, including arbitrary providers,
+  wildcards and unregistered aliases, fails closed with
+  `agent_opencode_config_invalid` before the command runs.
 - Automatic auxiliary calls are disabled in the staged document and forced in
   every reconciled document: `agent.title.disable: true`,
   `agent.summary.disable: true`, `agent.compaction.disable: true` and
@@ -87,6 +93,39 @@ Both layers enforce:
 A malformed staged config or malformed `OPENCODE_CONFIG_CONTENT` fails closed
 with `agent_opencode_config_invalid` before a container is created or before
 the command runs. The error contains no config body or secret value.
+
+## Per-task and per-agent alias switching
+
+The staged `OPENCODE_CONFIG` is the authorization boundary: provisioning stages
+only the identity's authorized aliases as `provider.agentgateway.models` keys
+and selects the identity default in `model`/`small_model`. No adapter code or
+flag lists aliases; adding an exact alias in inventory and rendering the staged
+document is sufficient.
+
+The supported switch path is configuration-driven per execution:
+
+1. **Saved per-agent/default selection:** Paperclip may supply
+   `OPENCODE_MODEL=agentgateway/<alias>` (and/or top-level `model` in
+   `OPENCODE_CONFIG_CONTENT`) for the agent's saved model selection.
+2. **Per-task or per-agent override:** the later-merged
+   `OPENCODE_CONFIG_CONTENT` may set top-level `model`/`small_model`, an
+   `agent.<name>.model`, or a legacy `mode.<name>.model` to
+   `agentgateway/<alias>`.
+3. **Resolution:** an explicit valid `OPENCODE_CONFIG_CONTENT` top-level model
+   wins over `OPENCODE_MODEL`, which wins over the identity's staged default.
+   Unspecified nested agent/mode models use the resolved global selection; an
+   explicit `small_model` is honored only when it names an authorized alias.
+   The adapter emits the resolved selection as `OPENCODE_MODEL`, `model`,
+   `small_model` and the nested overrides.
+
+Every selection is checked against the staged alias set on every execute. An
+alias absent from the staged set (for example an extra alias for an identity
+staged with only `default`), an arbitrary provider prefix, a wildcard or a
+malformed model selection is refused with `agent_opencode_config_invalid` and
+the command is not executed. Direct provider definitions, credentials and
+agent/mode `provider`, `apiKey`/`api_key`/`headers` fields in saved content are
+removed and the plugin entry is replaced with the staged one; the staged layer
+continues to reject those fields outright.
 
 ## Feature-off behavior
 
@@ -119,12 +158,14 @@ reconciled runtime configuration for each managed execution.
 
 ## Tests
 
-Host-free adapter tests cover staged-config validation (including a documented
-exact extension alias), feature-off pass-through, always-emitted
+Host-free adapter tests cover staged-config validation (including invented
+extension aliases), feature-off pass-through, always-emitted
 `OPENCODE_CONFIG_CONTENT` when absent/empty, project-config disabling,
-auxiliary-call disabling, precedence/sanitization for global, small, agent,
-legacy-mode and saved model selections, MCP preservation, provider-credential
-stripping, offline image plugin checks and the managed execute path:
+auxiliary-call disabling, authorized alias switching via global, small,
+agent, legacy-mode and saved selections, rejection of unregistered aliases,
+arbitrary providers and wildcards for identities staged with only the default
+alias, MCP preservation, provider-credential stripping, offline image plugin
+checks and the managed execute allow/deny paths:
 
 ```sh
 PAPERCLIP_PACKAGES_ROOT=<node_modules with @paperclipai/plugin-sdk> \

@@ -4,11 +4,12 @@
  * The provisioning role stages an MCP-only opencode.json for feature-off
  * installs (v1.1.4 behavior, preserved byte-for-byte). When the model-access
  * feature is enabled, the staged opencode.json also carries the exact
- * agentgateway provider facade, the bundled offline auth plugin and a selected
- * alias. Paperclip later merges OPENCODE_CONFIG_CONTENT over that file, so this
- * module validates the staged layer and reconciles the Paperclip layer without
- * allowing a saved direct provider, model, credential or plugin override to
- * bypass Agentgateway.
+ * agentgateway provider facade, the bundled offline auth plugin and the
+ * identity's authorized alias set with its default selection. Paperclip later
+ * merges OPENCODE_CONFIG_CONTENT over that file, so this module validates the
+ * staged layer and reconciles the Paperclip layer: selections may switch only
+ * among the staged authorized aliases, while arbitrary providers, credentials,
+ * wildcards, unregistered aliases and plugin overrides remain refused.
  */
 
 export const AGENTGATEWAY_PROVIDER_ID = "agentgateway";
@@ -182,16 +183,21 @@ function validatePluginList(raw) {
   return [[pluginPath, { configPath: STAGED_BRIDGE_CONFIG_PATH }]];
 }
 
-function selectedModelOf(doc, aliases) {
-  if (typeof doc.model !== "string" || !doc.model.startsWith(MODEL_PREFIX)) {
-    invalid("staged opencode.json model must be agentgateway/<exact-staged-alias>");
+function authorizedModelOf(value, aliases, context) {
+  if (typeof value !== "string" || !value.startsWith(MODEL_PREFIX)) {
+    invalid(`${context} must be agentgateway/<authorized-alias>`);
   }
-  const alias = doc.model.slice(MODEL_PREFIX.length);
+  const alias = value.slice(MODEL_PREFIX.length);
   if (!aliases.includes(alias)) {
-    invalid("staged opencode.json model must select an exact staged managed alias");
+    invalid(`${context} must select an authorized staged managed alias`);
   }
-  if (doc.small_model !== undefined && doc.small_model !== doc.model) {
-    invalid("staged opencode.json small_model must match the selected managed model");
+  return value;
+}
+
+function selectedModelOf(doc, aliases) {
+  const selectedModel = authorizedModelOf(doc.model, aliases, "staged opencode.json model");
+  if (doc.small_model !== undefined) {
+    authorizedModelOf(doc.small_model, aliases, "staged opencode.json small_model");
   }
   for (const groupKey of ["agent", "mode"]) {
     const group = doc[groupKey];
@@ -201,12 +207,12 @@ function selectedModelOf(doc, aliases) {
     }
     for (const [name, value] of Object.entries(group)) {
       if (!isPlainObject(value)) continue;
-      if (value.model !== undefined && value.model !== doc.model) {
-        invalid(`staged opencode.json ${groupKey}.${name}.model must match the selected managed model`);
+      if (value.model !== undefined) {
+        authorizedModelOf(value.model, aliases, `staged opencode.json ${groupKey}.${name}.model`);
       }
     }
   }
-  return doc.model;
+  return selectedModel;
 }
 
 function validateAuxiliaryCallsDisabled(doc) {
@@ -266,12 +272,12 @@ export function inspectStagedOpencodeConfig(doc, options = {}) {
   };
 }
 
-function reconcileAgentGroup(group, selectedModel) {
+function reconcileAgentGroup(group, aliases, fallbackModel, context) {
   if (group === undefined) return undefined;
   if (!isPlainObject(group)) {
     throw new OpencodeConfigError(
       "agent_opencode_config_invalid",
-      "OPENCODE_CONFIG_CONTENT agent/mode config must be an object"
+      `${context} must be an object`
     );
   }
   const out = {};
@@ -280,7 +286,10 @@ function reconcileAgentGroup(group, selectedModel) {
       out[name] = value;
       continue;
     }
-    const copy = { ...value, model: selectedModel };
+    const copy = { ...value };
+    copy.model = value.model === undefined
+      ? fallbackModel
+      : authorizedModelOf(value.model, aliases, `${context}.${name}.model`);
     delete copy.provider;
     delete copy.apiKey;
     delete copy.api_key;
@@ -293,30 +302,38 @@ function reconcileAgentGroup(group, selectedModel) {
 /**
  * Reconcile the later-merged Paperclip OPENCODE_CONFIG_CONTENT layer (and the
  * per-exec env) with a feature-on staged config. Feature-off returns the env
- * unchanged. The reconciled content is always emitted, even when Paperclip
- * supplied none, so a repository .opencode config cannot win by being loaded
- * later; OPENCODE_DISABLE_PROJECT_CONFIG stops OpenCode 1.18.34 from loading
- * project .opencode config/plugin auto-discovery at all. Saved direct
- * providers, credentials, arbitrary models, agent/mode overrides, plugin
- * overrides and auxiliary-call enablement cannot bypass the gateway facade.
+ * unchanged. The staged alias set is the identity's authorized aliases: global
+ * model, small_model, agent and legacy-mode selections may switch only among
+ * those exact aliases (via OPENCODE_CONFIG_CONTENT, OPENCODE_MODEL or
+ * agent/mode overrides), while unspecified selections keep the identity's
+ * default staged selection. Unregistered aliases, arbitrary providers,
+ * wildcards and plugin overrides fail closed; direct providers, credentials
+ * and plugin overrides in saved content are removed/replaced; the reconciled
+ * content is always emitted so a repository .opencode config cannot win;
+ * OPENCODE_DISABLE_PROJECT_CONFIG stops OpenCode 1.18.34 from loading project
+ * .opencode config/plugin auto-discovery at all.
  */
 export function reconcileOpencodeExecEnv(env, inspection) {
   if (!inspection || inspection.featureOn !== true) {
     return env;
   }
   const input = env ?? {};
-  const selectedModel = inspection.selectedModel;
+  const aliases = inspection.aliases;
+  const identityDefault = inspection.selectedModel;
   const next = { ...input };
 
   for (const key of Object.keys(next)) {
     if (PROVIDER_SECRET_ENV_RE.test(key)) delete next[key];
   }
-  next.OPENCODE_AUTH_CONTENT = OPENCODE_AUTH_CONTENT;
-  next.OPENCODE_MODEL = selectedModel;
-  next[PROJECT_CONFIG_DISABLE_ENV] = "1";
+
   if (inspection.stagingCaPath) {
     next.NODE_EXTRA_CA_CERTS = inspection.stagingCaPath;
   }
+  next[PROJECT_CONFIG_DISABLE_ENV] = "1";
+
+  const envSelection = input.OPENCODE_MODEL === undefined || input.OPENCODE_MODEL === null || input.OPENCODE_MODEL === ""
+    ? undefined
+    : authorizedModelOf(input.OPENCODE_MODEL, aliases, "OPENCODE_MODEL");
 
   const rawContent = input.OPENCODE_CONFIG_CONTENT;
   let content = {};
@@ -343,6 +360,17 @@ export function reconcileOpencodeExecEnv(env, inspection) {
     }
   }
 
+  const contentSelection = content.model === undefined
+    ? undefined
+    : authorizedModelOf(content.model, aliases, "OPENCODE_CONFIG_CONTENT model");
+  const selectedModel = contentSelection ?? envSelection ?? identityDefault;
+  const smallModel = content.small_model === undefined
+    ? selectedModel
+    : authorizedModelOf(content.small_model, aliases, "OPENCODE_CONFIG_CONTENT small_model");
+
+  next.OPENCODE_AUTH_CONTENT = OPENCODE_AUTH_CONTENT;
+  next.OPENCODE_MODEL = selectedModel;
+
   const reconciled = { ...content };
   for (const key of ["apiKey", "api_key", "token", "secret", "baseURL", "apiBase"]) {
     delete reconciled[key];
@@ -351,15 +379,15 @@ export function reconcileOpencodeExecEnv(env, inspection) {
   reconciled.provider = structuredClone(inspection.provider);
   reconciled.plugin = structuredClone(inspection.plugin);
   reconciled.model = selectedModel;
-  reconciled.small_model = selectedModel;
-  let agent = reconcileAgentGroup(content.agent, selectedModel) ?? {};
+  reconciled.small_model = smallModel;
+  let agent = reconcileAgentGroup(content.agent, aliases, selectedModel, "OPENCODE_CONFIG_CONTENT agent") ?? {};
   for (const name of AUXILIARY_AGENT_NAMES) {
     const existing = isPlainObject(agent[name]) ? agent[name] : {};
     agent[name] = { ...existing, disable: true };
   }
   reconciled.agent = agent;
   if (content.mode !== undefined) {
-    reconciled.mode = reconcileAgentGroup(content.mode, selectedModel);
+    reconciled.mode = reconcileAgentGroup(content.mode, aliases, selectedModel, "OPENCODE_CONFIG_CONTENT mode");
   }
   const compaction = content.compaction === undefined ? {} : content.compaction;
   if (!isPlainObject(compaction)) {
