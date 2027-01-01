@@ -279,6 +279,17 @@ if (apkAddIndex !== -1 && apkLogRemovalIndex > apkAddIndex) {
 } else {
   fail("apk reproducibility", "Containerfile must remove /var/log/apk.log after apk add");
 }
+const resolvCopyIndex = cf.indexOf("COPY resolv.conf /etc/resolv.conf");
+if (apkAddIndex !== -1 && resolvCopyIndex !== -1 && resolvCopyIndex < apkAddIndex) {
+  ok("Containerfile pre-creates a deterministic /etc/resolv.conf before network RUN layers");
+} else {
+  fail("resolver reproducibility", "Containerfile must COPY resolv.conf /etc/resolv.conf before the apk RUN");
+}
+if (build.includes('install -m 0644 /dev/null "$ctx/resolv.conf"')) {
+  ok("build.sh stages a deterministic empty resolv.conf for the build context");
+} else {
+  fail("resolver reproducibility", "build.sh must stage the empty resolv.conf in the build context");
+}
 
 for (const key of ["SBOM_FORMAT", "SIGNING_MODE", "PROVENANCE_PREDICATE"]) {
   if (pins[key]) ok(`pins.env declares ${key}=${pins[key]}`);
