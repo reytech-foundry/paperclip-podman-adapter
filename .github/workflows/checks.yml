@@ -50,6 +50,9 @@ jobs:
           fi
           node .github/scripts/publication-gate.mjs --base "$base" --head "$head"
 
+      - name: Publication gate tests
+        run: node --test .github/scripts/publication-gate.test.mjs
+
       - name: Plugin tests from the checked-in lockfile
         working-directory: environment-plugin
         run: |
@@ -63,7 +66,7 @@ jobs:
           node --test image/offline.test.mjs
           node --test .github/scripts/slsa-provenance.test.mjs
           node --test .github/scripts/release-tools.test.mjs
-          node --test .github/scripts/publication-gate.test.mjs
+          node --test .github/scripts/tool-release-tools.test.mjs
           bash image/build.sh --verify
 
       - name: Source and secret scans
