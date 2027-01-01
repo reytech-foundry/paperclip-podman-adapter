@@ -284,6 +284,30 @@ export function toolSyncTitle(toolName, version) {
   return `fix(tool): sync ${toolName} ${version}`;
 }
 
+const RELEASE_PLEASE_START = "# x-release-please-start-version";
+const RELEASE_PLEASE_END = "# x-release-please-end";
+
+export function ensureReleasePleaseMarkers(text) {
+  if (typeof text !== "string") fail("build lock text is not a string");
+  const normalized = text.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const imageIndex = lines.findIndex((line) => line.startsWith("image="));
+  if (imageIndex === -1) fail("build lock has no image= line");
+  if (
+    lines[imageIndex - 1] === RELEASE_PLEASE_START &&
+    lines[imageIndex + 1] === RELEASE_PLEASE_END
+  ) {
+    return { text: normalized, changed: false };
+  }
+  const withoutMarkers = lines.filter(
+    (line) => line !== RELEASE_PLEASE_START && line !== RELEASE_PLEASE_END,
+  );
+  const strippedImageIndex = withoutMarkers.findIndex((line) => line.startsWith("image="));
+  withoutMarkers.splice(strippedImageIndex, 0, RELEASE_PLEASE_START);
+  withoutMarkers.splice(strippedImageIndex + 2, 0, RELEASE_PLEASE_END);
+  return { text: withoutMarkers.join("\n"), changed: true };
+}
+
 export function renderToolSyncPrBody({
   verified,
   beforeManifest,
@@ -460,7 +484,16 @@ function main() {
     process.stdout.write(`${toolSyncTitle(required(options, "tool"), required(options, "version"))}\n`);
     return;
   }
-  fail("usage: tool-release-tools.mjs <plan|select-release|verify-and-update|select-sync-pr|render-pr-body|title> [options]");
+  if (command === "restore-lock-markers") {
+    const lockPath = required(options, "lock");
+    const restored = ensureReleasePleaseMarkers(readFileSync(lockPath, "utf8"));
+    if (restored.changed) writeFileSync(lockPath, restored.text, "utf8");
+    process.stdout.write(
+      `release-please markers ${restored.changed ? "restored" : "present"} in ${lockPath}\n`,
+    );
+    return;
+  }
+  fail("usage: tool-release-tools.mjs <plan|select-release|verify-and-update|select-sync-pr|render-pr-body|restore-lock-markers|title> [options]");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

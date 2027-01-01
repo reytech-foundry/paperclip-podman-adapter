@@ -77,6 +77,17 @@ for (const k of required) {
 }
 if (failures.length === 0) ok("all required build.lock keys present");
 
+const imageLine = lines.findIndex((line) => line.startsWith("image="));
+if (
+  imageLine > 0 &&
+  lines[imageLine - 1] === "# x-release-please-start-version" &&
+  lines[imageLine + 1] === "# x-release-please-end"
+) {
+  ok("release-please markers surround the image line");
+} else {
+  bad("release-please markers", "image= line must be surrounded by # x-release-please-start-version and # x-release-please-end");
+}
+
 if (/^sha256:[0-9a-f]{64}$/.test(scalar.digest ?? "")) ok("digest is sha256:<64hex>");
 else bad("digest", `not a digest: ${scalar.digest}`);
 

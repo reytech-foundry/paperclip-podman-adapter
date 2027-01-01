@@ -69,7 +69,9 @@ test("check-build-lock passes on an absent lock and on a valid lock, fails on dr
     ].sort();
     const invHash = createHash("sha256").update(`${inventory.join("\n")}\n`).digest("hex");
     const good = [
+      "# x-release-please-start-version",
       `image=${pins.IMAGE_REPO}:${pins.IMAGE_VERSION}`,
+      "# x-release-please-end",
       `digest=sha256:${"c".repeat(64)}`,
       "image_id=abc",
       "size_bytes=123",
@@ -101,6 +103,18 @@ test("check-build-lock passes on an absent lock and on a valid lock, fails on dr
       failed = true;
     }
     assert.equal(failed, true, "a drifted inventory must fail closed");
+
+    const noMarkers = good
+      .split("\n")
+      .filter((line) => !line.startsWith("# x-release-please-"))
+      .join("\n");
+    const noMarkersPath = join(tmp, "no-markers.lock");
+    await writeFile(noMarkersPath, noMarkers);
+    assert.throws(
+      () => sh("node", [checker, "--lock", noMarkersPath]),
+      /must be surrounded by # x-release-please-start-version/,
+      "a lock without release-please markers must fail closed",
+    );
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -200,6 +214,12 @@ test("build.sh EXIT trap keeps a successful build at exit 0 and removes the temp
     assert.doesNotMatch(r.stderr, /unbound variable/);
     assert.equal(existsSync(ctx), false, "temp context must be removed on success");
     assert.equal(existsSync(lockFile), true, "build.lock must be written on success");
+    const writtenLock = await readFile(lockFile, "utf8");
+    assert.match(
+      writtenLock,
+      /# x-release-please-start-version\nimage=.*\n# x-release-please-end\n/,
+      "build.lock must keep the release-please markers around the image line",
+    );
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
@@ -277,6 +297,15 @@ test("plugin pin, image lock, package, manifest and pins agree", () => {
   assert.equal(manifest.id, "paperclip.podman-environment");
   assert.equal(manifest.environmentDrivers[0].driverKey, "paperclip-podman");
   assert.equal(lock.image, `${pins.IMAGE_REPO}:v${pkg.version}`);
+});
+
+test("build.lock keeps release-please markers around the image line", async () => {
+  const raw = await readFile(resolve(here, "build.lock"), "utf8");
+  assert.match(
+    raw,
+    /^# x-release-please-start-version\nimage=.*\n# x-release-please-end\n/m,
+    "Release Please generic updater needs the markers around image= in image/build.lock",
+  );
 });
 
 test("helper lock agrees with pins and installed inventory", () => {

@@ -30,8 +30,11 @@ executable in this product; there is no host OpenCode installation.
   Adding a tool or promoting a release is a manifest entry change only:
   `image/build.sh` stages the verified asset, the generic installer writes it
   to the manifest's `install_path`, and build/release checks fail closed on
-  checksum or version drift. The tool-release promotion workflow syncs a
-  proposed upstream release through a single reviewed pull request.
+  checksum or version drift. The tool-release promotion workflow reads each
+  manifest source repository's public release metadata and assets
+  unauthenticated, verifies them, preserves the Release Please markers in
+  `image/build.lock`, and syncs a proposed upstream release through a single
+  reviewed pull request.
 - A generic glibc compatibility layer staged from pinned Ubuntu 24.04 runtime
   packages (verified by sha256) side-by-side under `/usr/lib/x86_64-linux-gnu`
   with the loader at `/lib64/ld-linux-x86-64.so.2`. This lets glibc-linked

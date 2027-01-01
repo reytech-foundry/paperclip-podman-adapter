@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { sha256File } from "../../image/runtime-tools.mjs";
 import {
+  ensureReleasePleaseMarkers,
   planToolSelection,
   renderToolSyncPrBody,
   selectOpenToolSyncPr,
@@ -549,6 +550,37 @@ test("PR body names the conventional tool sync title and no auto-merge", () => {
   assert.match(body, /`1\.0\.0` \| `1\.1\.0`/);
 });
 
+test("release-please markers are restored around the lock image line", () => {
+  const lock = "digest=sha256:abc\nimage=ghcr.io/example/runtime:v1.0.0\nnext=value\n";
+  const restored = ensureReleasePleaseMarkers(lock);
+  assert.equal(restored.changed, true);
+  assert.equal(
+    restored.text,
+    "digest=sha256:abc\n# x-release-please-start-version\nimage=ghcr.io/example/runtime:v1.0.0\n# x-release-please-end\nnext=value\n",
+  );
+  const again = ensureReleasePleaseMarkers(restored.text);
+  assert.equal(again.changed, false);
+  assert.equal(again.text, restored.text);
+  assert.throws(() => ensureReleasePleaseMarkers("digest=sha256:abc\n"), /no image= line/);
+  const misplaced =
+    "# x-release-please-start-version\nimage=ghcr.io/example/runtime:v1.0.0\nother=1\n# x-release-please-end\n";
+  const normalized = ensureReleasePleaseMarkers(misplaced);
+  assert.equal(normalized.changed, true);
+  assert.equal(
+    normalized.text,
+    "# x-release-please-start-version\nimage=ghcr.io/example/runtime:v1.0.0\n# x-release-please-end\nother=1\n",
+  );
+});
+
+function workflowStep(workflow, name) {
+  const marker = `- name: ${name}`;
+  const start = workflow.indexOf(marker);
+  assert.notEqual(start, -1, `missing workflow step: ${name}`);
+  const rest = workflow.slice(start + marker.length);
+  const next = rest.search(/\n      - name: /);
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
 test("promotion workflow is tool-agnostic, reviewed-only and never auto-merges or publishes", () => {
   const workflow = readFileSync(resolve(repoRoot, ".github/workflows/promote-tool-release.yml"), "utf8");
   assert.match(workflow, /repository_dispatch:/);
@@ -561,7 +593,38 @@ test("promotion workflow is tool-agnostic, reviewed-only and never auto-merges o
   assert.match(workflow, /node \.github\/scripts\/tool-release-tools\.mjs verify-and-update/);
   assert.match(workflow, /node \.github\/scripts\/tool-release-tools\.mjs select-sync-pr/);
   assert.match(workflow, /node \.github\/scripts\/tool-release-tools\.mjs render-pr-body/);
+  assert.match(workflow, /node \.github\/scripts\/tool-release-tools\.mjs restore-lock-markers/);
   assert.match(workflow, /permission-contents:\s*write/);
   assert.match(workflow, /permission-pull-requests:\s*write/);
   assert.doesNotMatch(workflow, /gh pr merge|--auto|publish-runtime-image\.yml|podman push|skopeo copy|cosign sign/);
+});
+
+test("promotion workflow reads upstream releases without the adapter-scoped token", () => {
+  const workflow = readFileSync(resolve(repoRoot, ".github/workflows/promote-tool-release.yml"), "utf8");
+  assert.doesNotMatch(workflow, /github\.token/, "the adapter-scoped token cannot read other repositories");
+  const resolveStep = workflowStep(workflow, "Resolve and download the published tool release assets");
+  assert.doesNotMatch(resolveStep, /\bgh\s+(?:api|release)\b|GH_TOKEN/);
+  assert.match(resolveStep, /curl --fail/);
+  assert.match(
+    resolveStep,
+    /https:\/\/api\.github\.com\/repos\/\$\{SOURCE_REPOSITORY\}\/releases\?per_page=100/,
+  );
+  assert.match(
+    resolveStep,
+    /https:\/\/github\.com\/\$\{SOURCE_REPOSITORY\}\/releases\/download\/\$\{tag\}\/\$\{asset\}/,
+  );
+  assert.match(
+    resolveStep,
+    /https:\/\/github\.com\/\$\{SOURCE_REPOSITORY\}\/releases\/download\/\$\{tag\}\/\$\{checksum_asset\}/,
+  );
+  const appTokenStep = workflowStep(workflow, "Mint scoped App token for adapter PR updates");
+  assert.match(
+    appTokenStep,
+    /repositories: \|\s*\n\s+\$\{\{ github\.event\.repository\.name \}\}/,
+    "the App token must stay scoped to the adapter repository",
+  );
+  assert.doesNotMatch(appTokenStep, /SOURCE_REPOSITORY|matrix\.source_repository/);
+  const restore = workflow.indexOf("node .github/scripts/tool-release-tools.mjs restore-lock-markers");
+  const copyLock = workflow.indexOf('cp image/build.lock "$WORK/after-build.lock"');
+  assert.ok(restore !== -1 && copyLock !== -1 && restore < copyLock, "markers must be restored before copying the lock");
 });

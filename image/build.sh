@@ -365,7 +365,9 @@ build() {
   inventory_sha256="$(printf '%s\n' "$inventory" | sha256sum | cut -d' ' -f1)"
 
   {
+    printf '# x-release-please-start-version\n'
     printf 'image=%s\n' "$ref"
+    printf '# x-release-please-end\n'
     printf 'digest=%s\n' "$digest"
     printf 'local_image_digest=%s\n' "$local_digest"
     printf 'image_id=%s\n' "$image_id"
