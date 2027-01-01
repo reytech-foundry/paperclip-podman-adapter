@@ -15,7 +15,7 @@ executable in this product; there is no host OpenCode installation.
   empty archive from an empty list at build time.
 - OpenCode `1.18.34` (`opencode-linux-x64-musl`), verified by sha512 and sha1
   and by a build-time `--version` assertion.
-- keycloak-mcp-helper `1.0.0`, installed only at `/opt/keycloak-mcp-helper/`
+- keycloak-mcp-helper `1.1.2`, installed only at `/opt/keycloak-mcp-helper/`
   from its separately verified canonical release tarball. The reviewed
   `image/build.lock` records the helper digest, source commit, provenance
   identity and installed inventory; helper-release synchronization updates
@@ -25,6 +25,21 @@ executable in this product; there is no host OpenCode installation.
   (`dist/plugin/opencode-agentgateway-auth.js`); `image/build.sh` and the
   Containerfile fail closed when it is missing or cannot be imported offline.
   See [opencode-model-enrollment.md](opencode-model-enrollment.md).
+- Declarative pinned runtime tools from `image/tools.json` (first entry:
+  ripwire `0.7.3`, verified by sha256 and by a build-time `--version` check).
+  Adding a tool or promoting a release is a manifest entry change only:
+  `image/build.sh` stages the verified asset, the generic installer writes it
+  to the manifest's `install_path`, and build/release checks fail closed on
+  checksum or version drift. The tool-release promotion workflow reads each
+  manifest source repository's public release metadata and assets
+  unauthenticated, verifies them, preserves the Release Please markers in
+  `image/build.lock`, and syncs a proposed upstream release through a single
+  reviewed pull request.
+- A generic glibc compatibility layer staged from pinned Ubuntu 24.04 runtime
+  packages (verified by sha256) side-by-side under `/usr/lib/x86_64-linux-gnu`
+  with the loader at `/lib64/ld-linux-x86-64.so.2`. This lets glibc-linked
+  tool assets run offline on the musl base without naming any tool in the
+  Containerfile; the Alpine packages and musl binaries are untouched.
 - No host OpenCode, no vendored helper copy, no bridge source in this repo.
 
 ## Build and release

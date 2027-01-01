@@ -146,9 +146,15 @@ if (lock) {
     ["helper_source_commit", "HELPER_SOURCE_COMMIT"],
     ["helper_provenance_bundle_sha256", "HELPER_PROVENANCE_BUNDLE_SHA256"],
     ["helper_provenance_identity", "HELPER_PROVENANCE_IDENTITY"],
+    ["glibc_runtime_libc6_url", "GLIBC_RUNTIME_LIBC6_URL"],
+    ["glibc_runtime_libc6_sha256", "GLIBC_RUNTIME_LIBC6_SHA256"],
+    ["glibc_runtime_libgcc_url", "GLIBC_RUNTIME_LIBGCC_URL"],
+    ["glibc_runtime_libgcc_sha256", "GLIBC_RUNTIME_LIBGCC_SHA256"],
+    ["glibc_runtime_libstdcxx_url", "GLIBC_RUNTIME_LIBSTDCXX_URL"],
+    ["glibc_runtime_libstdcxx_sha256", "GLIBC_RUNTIME_LIBSTDCXX_SHA256"],
   ]) {
     if (lock[lockKey] === pins[pinKey]) ok(`build.lock ${lockKey} matches pins.env ${pinKey}`);
-    else fail("helper lock parity", `${lockKey}=${lock[lockKey]} != ${pins[pinKey]}`);
+    else fail("lock parity", `${lockKey}=${lock[lockKey]} != ${pins[pinKey]}`);
   }
 }
 
@@ -175,6 +181,37 @@ for (const marker of [
 if (build.includes("HELPER_TARBALL_SHA256") && build.includes("sha256sum")) {
   ok("build.sh verifies the pinned helper tarball before staging");
 } else fail("helper verification", "build.sh must verify HELPER_TARBALL_SHA256");
+for (const [key, re] of [
+  ["GLIBC_RUNTIME_LIBC6_URL", /^https:\/\/[A-Za-z0-9./_%+~-]+\.deb$/],
+  ["GLIBC_RUNTIME_LIBGCC_URL", /^https:\/\/[A-Za-z0-9./_%+~-]+\.deb$/],
+  ["GLIBC_RUNTIME_LIBSTDCXX_URL", /^https:\/\/[A-Za-z0-9./_%+~-]+\.deb$/],
+  ["GLIBC_RUNTIME_LIBC6_SHA256", /^[0-9a-f]{64}$/],
+  ["GLIBC_RUNTIME_LIBGCC_SHA256", /^[0-9a-f]{64}$/],
+  ["GLIBC_RUNTIME_LIBSTDCXX_SHA256", /^[0-9a-f]{64}$/],
+]) {
+  if (re.test(pins[key] ?? "")) ok(`pins.env pins ${key}`);
+  else fail("glibc runtime pin", `pins.env ${key} missing or malformed`);
+}
+for (const key of [
+  "GLIBC_RUNTIME_LIBC6_SHA256",
+  "GLIBC_RUNTIME_LIBGCC_SHA256",
+  "GLIBC_RUNTIME_LIBSTDCXX_SHA256",
+]) {
+  if (build.includes(key) && build.includes("sha256sum")) {
+    ok(`build.sh verifies ${key} before staging`);
+  } else fail("glibc runtime verification", `build.sh must verify ${key}`);
+}
+for (const marker of [
+  "COPY glibc/ /",
+  "test -x /lib64/ld-linux-x86-64.so.2",
+  'for lib in libc.so.6 libm.so.6 libpthread.so.0 libgcc_s.so.1 libstdc++.so.6; do',
+]) {
+  if (cf.includes(marker)) ok(`glibc compatibility layer marker present: ${marker}`);
+  else fail("glibc compatibility layer", `Containerfile is missing ${marker}`);
+}
+if (build.includes("dpkg-deb -x") && build.includes("fetch_glibc_runtime")) {
+  ok("build.sh stages the generic glibc compatibility layer");
+} else fail("glibc compatibility layer", "build.sh must stage the generic glibc layer");
 let bridgePresent = true;
 try {
   await stat(resolve(here, "bridge"));

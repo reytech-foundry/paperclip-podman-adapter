@@ -1,10 +1,10 @@
 # x-release-please-start-version
 image=ghcr.io/reytech-foundry/paperclip-podman-runtime:v1.1.4
 # x-release-please-end
-digest=sha256:0f6d981a3419c29c7a8e0fe3fc66e742d1eb53088e54314be01bd5dad9395b31
-local_image_digest=sha256:20c1e23bf08f1cb83a9f68ed025aad8e3583b9387e3c35672c35933404e57209
-image_id=8070b4a011bd9f5ee5690fe1ed0f709ae1aea7d325bdc5262f72cd5fa51ec4f6
-size_bytes=581494265
+digest=sha256:3ef5645f10807df5f1566a433dcd21a39b7c239374dedf6c6ea0a9120d2ff726
+local_image_digest=sha256:89652b4616c1e07c4e98ddfda63a4a89c149a55086704c5b85e18e6494752961
+image_id=c98cf3980c7bc9457ddbc5fe8ed0ed8aa0b84135f7040bbb58fd297365691a93
+size_bytes=721324904
 base_image=node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
 opencode_version=1.18.34
 opencode_tarball_integrity=sha512-PigrBoMSnozys5C5ls8YZTrUPNNN1AhbySib7yJETkqGRUFOkg1Z1eTUnz9dXJRXshWA4n15dOVo+Sqx1FYPIg==
@@ -14,6 +14,19 @@ alpine_version=3.24
 apk_git_version=2.54.1-r0
 apk_ca_certificates_version=20261020-r0
 apk_tar_version=1.35-r5
+glibc_runtime_libc6_url=https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.39-0ubuntu8.14_amd64.deb
+glibc_runtime_libc6_sha256=d8a19cfaa7f524f8027ba84763c984c2ca1667cc73f22c8bf9b9f8160e1019b6
+glibc_runtime_libgcc_url=https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2%7e24.04.2_amd64.deb
+glibc_runtime_libgcc_sha256=7f73898296df2842701361260233d9938c7d3b4a8bbdf358db315ad7f156f193
+glibc_runtime_libstdcxx_url=https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libstdc%2b%2b6_14.2.0-4ubuntu2%7e24.04.2_amd64.deb
+glibc_runtime_libstdcxx_sha256=6bbdae98df0b6ecaa52f552a6c09669f9b36421fa7f1062b364b08eef4caf82d
+tools_manifest_sha256=921b71d4e295059210b272666a03fe630010ef747bc28da2c6ceb131be637dbe
+tool_ripwire_version=0.7.3
+tool_ripwire_source_repository=redhat-et/ripwire
+tool_ripwire_source_url=https://github.com/redhat-et/ripwire/releases/download/v0.7.3/ripwire-0.7.3-linux-x64.tar.gz
+tool_ripwire_sha256=96d9d14467af645f0d1183a19b52b71292d02b59e28fbcac1cd6c508c07df14b
+tool_ripwire_install_path=/usr/local/bin/ripwire
+tool_ripwire_version_check=ripwire --version
 helper_version=1.1.2
 helper_tarball_url=https://github.com/reytech-foundry/keycloak-mcp-helper/releases/download/v1.1.2/keycloak-mcp-helper-1.1.2.tgz
 helper_tarball_sha256=2c7d6878f46a409f4a3288acdec56a83c3b29a2095fe8864eaff803fd4b33025

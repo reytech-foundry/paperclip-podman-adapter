@@ -251,12 +251,37 @@ test("release state reads the version field from package manifests and lockfile"
       ].join("\n"),
       "utf8",
     );
+    const toolsManifest = {
+      schema_version: 1,
+      tools: [
+        {
+          name: "sampletool",
+          version: "1.0.0",
+          source_repository: "fixture-owner/sampletool",
+          source_url:
+            "https://github.com/fixture-owner/sampletool/releases/download/v1.0.0/sampletool-1.0.0-linux-x64.tar.gz",
+          sha256: "7".repeat(64),
+          install_path: "/usr/local/bin/sampletool",
+          version_check: "sampletool --version",
+        },
+      ],
+    };
+    const toolsManifestText = `${JSON.stringify(toolsManifest, null, 2)}\n`;
+    writeFileSync(join(root, "image/tools.json"), toolsManifestText, "utf8");
+    const toolsManifestSha = createHash("sha256").update(toolsManifestText).digest("hex");
     writeFileSync(
       join(root, "image/build.lock"),
       [
         `image=ghcr.io/reytech-foundry/paperclip-podman-runtime:v1.0.0`,
         `digest=${digest}`,
         `platform=linux/amd64`,
+        `tools_manifest_sha256=${toolsManifestSha}`,
+        `tool_sampletool_version=1.0.0`,
+        `tool_sampletool_source_repository=fixture-owner/sampletool`,
+        `tool_sampletool_source_url=https://github.com/fixture-owner/sampletool/releases/download/v1.0.0/sampletool-1.0.0-linux-x64.tar.gz`,
+        `tool_sampletool_sha256=${"7".repeat(64)}`,
+        `tool_sampletool_install_path=/usr/local/bin/sampletool`,
+        `tool_sampletool_version_check=sampletool --version`,
         `helper_version=1.0.0`,
         `helper_tarball_sha256=${helperSha}`,
         `helper_source_commit=${helperCommit}`,
