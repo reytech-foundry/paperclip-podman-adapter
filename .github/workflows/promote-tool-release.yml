@@ -108,7 +108,6 @@ jobs:
       - name: Resolve and download the published tool release assets
         id: release
         env:
-          GH_TOKEN: ${{ github.token }}
           TOOL: ${{ matrix.name }}
           SOURCE_REPOSITORY: ${{ matrix.source_repository }}
           REQUESTED_TAG: ${{ matrix.requested_tag }}
@@ -116,7 +115,14 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/tool-sync"
           mkdir -p "$work/assets"
-          gh api "repos/${SOURCE_REPOSITORY}/releases?per_page=100" > "$work/releases.json"
+          # Manifest tools are public GitHub releases in other repositories, so
+          # the adapter-scoped GITHUB_TOKEN cannot read them. Read release
+          # metadata and assets unauthenticated and keep every fail-closed check.
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            --output "$work/releases.json" \
+            "https://api.github.com/repos/${SOURCE_REPOSITORY}/releases?per_page=100"
           node .github/scripts/tool-release-tools.mjs select-release \
             --manifest image/tools.json \
             --tool "$TOOL" \
@@ -126,12 +132,12 @@ jobs:
           tag="$(jq -r '.tag' "$work/selected.json")"
           asset="$(jq -r '.asset_name' "$work/selected.json")"
           checksum_asset="$(jq -r '.checksum_asset_name' "$work/selected.json")"
-          gh release download "$tag" \
-            --repo "$SOURCE_REPOSITORY" \
-            --dir "$work/assets" --pattern "$asset"
-          gh release download "$tag" \
-            --repo "$SOURCE_REPOSITORY" \
-            --dir "$work/assets" --pattern "$checksum_asset"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$work/assets/$asset" \
+            "https://github.com/${SOURCE_REPOSITORY}/releases/download/${tag}/${asset}"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$work/assets/$checksum_asset" \
+            "https://github.com/${SOURCE_REPOSITORY}/releases/download/${tag}/${checksum_asset}"
           test -s "$work/assets/$asset"
           test -s "$work/assets/$checksum_asset"
           {
@@ -218,6 +224,8 @@ jobs:
             --tag "$adapter_tag" \
             --source-sha "$(git rev-parse HEAD)" \
             --short-sha "$(git rev-parse --short=12 HEAD)"
+          node .github/scripts/tool-release-tools.mjs restore-lock-markers \
+            --lock image/build.lock
           cp image/build.lock "$WORK/after-build.lock"
           echo "AFTER_DIGEST=$after_digest" >> "$GITHUB_ENV"
 
