@@ -26,7 +26,7 @@
     "@paperclipai/plugin-sdk": "2026.1214.0"
   },
   "devDependencies": {
-    "@paperclipai/shared": "2026.1214.0"
+    "@paperclipai/shared": "2026.1221.0"
   },
   "scripts": {
     "test": "node --import ./test/support/register-sdk.mjs --test test/*.test.ts"
