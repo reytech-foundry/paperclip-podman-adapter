@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.3.1](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.3.0...v1.3.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **helper:** sync keycloak-mcp-helper 1.2.0 ([bc37d66](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/bc37d66e241af424deeecd74e2a9cd424c76f5b7))
+* **helper:** sync keycloak-mcp-helper 1.2.0 ([a6f05e7](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/a6f05e77ec7e5a29a5887659e7ad8f0f24ca10b4))
+
+
+### Tests
+
+* **acceptance:** add GAP-11 adapter generic-contract checks (REYA-589) ([718a634](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/718a6344a347aaad56c5621759aca8acf213a6bb))
+* **acceptance:** add GAP-11 adapter generic-contract checks (REYA-589) ([6e29673](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/6e2967325895e6b12b264c5a93d4623d5c86a517))
+* **acceptance:** keep adapter acceptance test discoverable by npm test (REYA-589) ([661f1f0](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/661f1f0c4e38287568c8290f287275f2d3e3f20b))
+
 ## [1.3.0](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.2.0...v1.3.0) (2027-01-01)
 
 
