@@ -38,7 +38,7 @@ const AUXILIARY_DISABLED = {
   compaction: { auto: false }
 };
 
-function featureOnDoc(overrides: Record<string, unknown> = {}) {
+function featureOnDocWithAliases(aliases: string[], selected = "default", overrides: Record<string, unknown> = {}) {
   return {
     $schema: "https://opencode.ai/config.json",
     mcp: structuredClone(MCP),
@@ -49,15 +49,19 @@ function featureOnDoc(overrides: Record<string, unknown> = {}) {
         npm: "@ai-sdk/openai-compatible",
         name: "Agentgateway",
         options: { ...PROVIDER_OPTIONS },
-        models: { default: { name: "Default" }, architect: { name: "Architect" } }
+        models: Object.fromEntries(aliases.map((alias) => [alias, { name: alias }]))
       }
     },
-    model: "agentgateway/default",
-    small_model: "agentgateway/default",
+    model: `agentgateway/${selected}`,
+    small_model: `agentgateway/${selected}`,
     agent: structuredClone(AUXILIARY_DISABLED.agent),
     compaction: structuredClone(AUXILIARY_DISABLED.compaction),
     ...overrides
   };
+}
+
+function featureOnDoc(overrides: Record<string, unknown> = {}) {
+  return featureOnDocWithAliases(["default", "architect"], "default", overrides);
 }
 
 test("feature-off staged config preserves the v1.1.4 MCP-only shape", () => {
@@ -77,27 +81,106 @@ test("feature-on staged config exposes the exact staged aliases", () => {
   assert.deepEqual(inspection.provider.agentgateway.options, PROVIDER_OPTIONS);
 });
 
-test("feature-on staged config accepts a documented exact extension alias", () => {
-  const doc = featureOnDoc({
-    provider: {
-      agentgateway: {
-        ...featureOnDoc().provider.agentgateway,
-        models: { default: { name: "Default" }, architect: { name: "Architect" }, reviewer: { name: "Reviewer" } }
-      }
+test("identity staged with default and extra can switch to the extra alias", () => {
+  const inspection = inspectStagedOpencodeConfig(featureOnDocWithAliases(["default", "quartz"]));
+  const env = reconcileOpencodeExecEnv(
+    {
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        model: "agentgateway/quartz",
+        small_model: "agentgateway/quartz",
+        agent: {
+          build: { model: "agentgateway/quartz", temperature: 0.1, provider: { direct: {} }, headers: { x: "y" } },
+          plan: { model: "agentgateway/default" },
+          review: { temperature: 0.2 }
+        },
+        mode: { legacy: { model: "agentgateway/quartz" } }
+      })
     },
-    model: "agentgateway/reviewer",
-    small_model: "agentgateway/reviewer"
-  });
+    inspection
+  );
+  assert.equal(env.OPENCODE_MODEL, "agentgateway/quartz");
+  const content = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(content.model, "agentgateway/quartz");
+  assert.equal(content.small_model, "agentgateway/quartz");
+  assert.equal(content.agent.build.model, "agentgateway/quartz");
+  assert.equal(content.agent.build.temperature, 0.1);
+  assert.equal(content.agent.build.provider, undefined);
+  assert.equal(content.agent.build.headers, undefined);
+  assert.equal(content.agent.plan.model, "agentgateway/default");
+  assert.equal(content.agent.review.model, "agentgateway/quartz");
+  assert.equal(content.mode.legacy.model, "agentgateway/quartz");
+});
+
+test("staged aliases are the authorization boundary for every switch path", () => {
+  const inspection = inspectStagedOpencodeConfig(featureOnDocWithAliases(["default"]));
+  const invalidInputs: Record<string, unknown>[] = [
+    { OPENCODE_MODEL: "agentgateway/quartz" },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/quartz" }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ small_model: "agentgateway/quartz" }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { build: { model: "agentgateway/quartz" } } }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ mode: { legacy: { model: "agentgateway/quartz" } } }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { build: { model: "openai/gpt-5.2-codex" } } }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/*" }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "openai/gpt-5.2-codex" }) }
+  ];
+  for (const input of invalidInputs) {
+    assert.throws(
+      () => reconcileOpencodeExecEnv(input, inspection),
+      (error: unknown) => error instanceof OpencodeConfigError && error.code === "agent_opencode_config_invalid"
+    );
+  }
+});
+
+test("invented new alias works with config only", () => {
+  const doc = featureOnDocWithAliases(["default", "zephyr-alias"]);
+  const inspection = inspectStagedOpencodeConfig(doc);
+  assert.deepEqual(inspection.aliases, ["default", "zephyr-alias"]);
+  assert.equal(inspection.selectedModel, "agentgateway/default");
+  const env = reconcileOpencodeExecEnv(
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/zephyr-alias", agent: { build: { model: "agentgateway/zephyr-alias" } } }) },
+    inspection
+  );
+  const content = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(content.model, "agentgateway/zephyr-alias");
+  assert.equal(content.small_model, "agentgateway/zephyr-alias");
+  assert.equal(content.agent.build.model, "agentgateway/zephyr-alias");
+  assert.deepEqual(Object.keys(content.provider.agentgateway.models).sort(), ["default", "zephyr-alias"]);
+});
+
+test("unspecified selections keep the identity default staged selection", () => {
+  const inspection = inspectStagedOpencodeConfig(featureOnDocWithAliases(["default", "quartz"], "default"));
+  for (const input of [{}, { OPENCODE_CONFIG_CONTENT: "" }, { OPENCODE_CONFIG_CONTENT: null }, { OPENCODE_CONFIG_CONTENT: "" }]) {
+    const env = reconcileOpencodeExecEnv(input, inspection);
+    assert.equal(env.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
+    assert.equal(env.OPENCODE_AUTH_CONTENT, OPENCODE_AUTH_CONTENT);
+    assert.equal(env.OPENCODE_MODEL, "agentgateway/default");
+    const content = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+    assert.equal(content.model, "agentgateway/default");
+    assert.equal(content.small_model, "agentgateway/default");
+    assert.deepEqual(content.enabled_providers, ["agentgateway"]);
+    assert.deepEqual(Object.keys(content.provider), ["agentgateway"]);
+    assert.deepEqual(content.provider.agentgateway.options, PROVIDER_OPTIONS);
+    assert.deepEqual(content.plugin, [[BUNDLED_PLUGIN_PATH, { configPath: "/run/paperclip/config/bridge.json" }]]);
+    assert.deepEqual(content.mcp.agentgateway.command, MCP.agentgateway.command);
+    assert.equal(content.agent.title.disable, true);
+    assert.equal(content.agent.summary.disable, true);
+    assert.equal(content.agent.compaction.disable, true);
+    assert.equal(content.compaction.auto, false);
+  }
+});
+
+test("feature-on staged config accepts documented extension aliases and rejects invalid selections", () => {
+  const doc = featureOnDocWithAliases(["default", "architect", "reviewer"], "reviewer");
   const inspection = inspectStagedOpencodeConfig(doc);
   assert.equal(inspection.selectedModel, "agentgateway/reviewer");
   assert.deepEqual(inspection.aliases, ["architect", "default", "reviewer"]);
   const env = reconcileOpencodeExecEnv(
-    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/default", small_model: "agentgateway/default" }) },
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/default", small_model: "agentgateway/architect" }) },
     inspection
   );
   const content = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
-  assert.equal(content.model, "agentgateway/reviewer");
-  assert.equal(content.small_model, "agentgateway/reviewer");
+  assert.equal(content.model, "agentgateway/default");
+  assert.equal(content.small_model, "agentgateway/architect");
   assert.deepEqual(Object.keys(content.provider.agentgateway.models).sort(), ["architect", "default", "reviewer"]);
 });
 
@@ -156,11 +239,13 @@ test("feature-on staged config rejects direct providers, invalid aliases and cre
     },
     { model: "agentgateway/unregistered", small_model: "agentgateway/unregistered" },
     { model: "openai/gpt-5.2-codex", small_model: "openai/gpt-5.2-codex" },
-    { small_model: "agentgateway/architect" },
+    { small_model: "agentgateway/unregistered" },
+    { agent: { build: { model: "agentgateway/unregistered" } } },
+    { agent: { build: { model: "openai/gpt-5.2-codex" } } },
+    { mode: { legacy: { model: "agentgateway/unregistered" } } },
     { plugin: [["/tmp/other.js", { configPath: "/run/paperclip/config/bridge.json" }]] },
     { plugin: [[BUNDLED_PLUGIN_PATH, { configPath: "/tmp/other.json" }]] },
     { plugin: [[BUNDLED_PLUGIN_PATH, { configPath: "/run/paperclip/config/bridge.json" }], "https://evil.example/plugin"] },
-    { agent: { build: { model: "openai/gpt-5.2-codex" } } },
     { agent: { title: { disable: false } } },
     { compaction: { auto: true } }
   ];
@@ -172,30 +257,32 @@ test("feature-on staged config rejects direct providers, invalid aliases and cre
   }
 });
 
-test("OPENCODE_CONFIG_CONTENT is reconciled for global, small, per-agent, mode and saved model", () => {
-  const inspection = inspectStagedOpencodeConfig(featureOnDoc({ model: "agentgateway/architect", small_model: "agentgateway/architect" }));
+test("OPENCODE_CONFIG_CONTENT reconciles authorized overrides and strips direct providers and credentials", () => {
+  const inspection = inspectStagedOpencodeConfig(featureOnDocWithAliases(["default", "architect", "quartz"]));
   const env = {
     OPENAI_API_KEY: "sk-should-not-enter-sandbox",
     DEEPSEEK_API_KEY: "sk-deepseek",
-    OPENCODE_MODEL: "openai/gpt-5.2-codex",
+    OPENCODE_MODEL: "agentgateway/architect",
     UNRELATED: "keep-me",
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       theme: "system",
       keybind: { leader: "ctrl+x" },
-      model: "openai/gpt-5.2-codex",
-      small_model: "openai/gpt-5.2-codex",
+      model: "agentgateway/quartz",
+      small_model: "agentgateway/architect",
       enabled_providers: ["openai", "deepseek"],
       provider: {
         openai: { options: { apiKey: "sk-live" } },
         deepseek: { options: { apiKey: "sk-deepseek" } }
       },
       plugin: ["https://evil.example/plugin.js"],
+      apiKey: "sk-top-level",
+      baseURL: "https://evil.example/v1",
       agent: {
-        build: { model: "openai/gpt-5.2-codex", temperature: 0.1 },
-        plan: { model: "deepseek/deepseek-flash" }
+        build: { model: "agentgateway/quartz", temperature: 0.1, provider: { openai: {} }, headers: { authorization: "bearer x" } },
+        plan: { model: "agentgateway/architect" }
       },
       mode: {
-        legacy: { model: "openai/gpt-5.2-codex" }
+        legacy: { model: "agentgateway/default" }
       },
       mcp: {
         other: { type: "local", command: ["node", "other.js"] },
@@ -207,7 +294,7 @@ test("OPENCODE_CONFIG_CONTENT is reconciled for global, small, per-agent, mode a
   assert.equal(reconciled.UNRELATED, "keep-me");
   assert.equal(reconciled.OPENAI_API_KEY, undefined);
   assert.equal(reconciled.DEEPSEEK_API_KEY, undefined);
-  assert.equal(reconciled.OPENCODE_MODEL, "agentgateway/architect");
+  assert.equal(reconciled.OPENCODE_MODEL, "agentgateway/quartz");
   assert.equal(reconciled.OPENCODE_AUTH_CONTENT, OPENCODE_AUTH_CONTENT);
   const content = JSON.parse(reconciled.OPENCODE_CONFIG_CONTENT);
   assert.equal(content.theme, "system");
@@ -215,18 +302,22 @@ test("OPENCODE_CONFIG_CONTENT is reconciled for global, small, per-agent, mode a
   assert.deepEqual(content.enabled_providers, ["agentgateway"]);
   assert.deepEqual(Object.keys(content.provider), ["agentgateway"]);
   assert.equal(content.provider.agentgateway.options.baseURL, "https://gateway.example.com/v1");
-  assert.deepEqual(Object.keys(content.provider.agentgateway.models).sort(), ["architect", "default"]);
-  assert.equal(content.model, "agentgateway/architect");
+  assert.deepEqual(Object.keys(content.provider.agentgateway.models).sort(), ["architect", "default", "quartz"]);
+  assert.equal(content.apiKey, undefined);
+  assert.equal(content.baseURL, undefined);
+  assert.equal(content.model, "agentgateway/quartz");
   assert.equal(content.small_model, "agentgateway/architect");
-  assert.equal(content.agent.build.model, "agentgateway/architect");
+  assert.equal(content.agent.build.model, "agentgateway/quartz");
   assert.equal(content.agent.build.temperature, 0.1);
+  assert.equal(content.agent.build.provider, undefined);
+  assert.equal(content.agent.build.headers, undefined);
   assert.equal(content.agent.plan.model, "agentgateway/architect");
   assert.equal(content.agent.title.disable, true);
   assert.equal(content.agent.summary.disable, true);
   assert.equal(content.agent.compaction.disable, true);
   assert.equal(content.compaction.auto, false);
   assert.equal(reconciled.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
-  assert.equal(content.mode.legacy.model, "agentgateway/architect");
+  assert.equal(content.mode.legacy.model, "agentgateway/default");
   assert.deepEqual(content.plugin, [[BUNDLED_PLUGIN_PATH, { configPath: "/run/paperclip/config/bridge.json" }]]);
   assert.equal(content.mcp.other.command[1], "other.js");
   assert.equal(content.mcp.agentgateway.command[1], "/opt/keycloak-mcp-helper/dist/bin/keycloak-mcp-bridge.js");
@@ -243,40 +334,18 @@ test("feature-on reconciliation preserves staging CA trust without disclosing to
   assert.equal(noStaging.NODE_EXTRA_CA_CERTS, undefined);
 });
 
-test("OPENCODE_CONFIG_CONTENT is always emitted and project config is disabled when absent", () => {
-  const inspection = inspectStagedOpencodeConfig(featureOnDoc({ model: "agentgateway/architect", small_model: "agentgateway/architect" }));
-  for (const input of [{}, { OPENCODE_CONFIG_CONTENT: "" }, { OPENCODE_CONFIG_CONTENT: null }]) {
-    const env = reconcileOpencodeExecEnv({ OPENCODE_DISABLE_PROJECT_CONFIG: "0", ...input }, inspection);
-    assert.equal(env.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
-    assert.equal(env.OPENCODE_AUTH_CONTENT, OPENCODE_AUTH_CONTENT);
-    assert.equal(env.OPENCODE_MODEL, "agentgateway/architect");
-    const content = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
-    assert.equal(content.model, "agentgateway/architect");
-    assert.equal(content.small_model, "agentgateway/architect");
-    assert.deepEqual(content.enabled_providers, ["agentgateway"]);
-    assert.deepEqual(Object.keys(content.provider), ["agentgateway"]);
-    assert.deepEqual(content.provider.agentgateway.options, PROVIDER_OPTIONS);
-    assert.deepEqual(content.plugin, [[BUNDLED_PLUGIN_PATH, { configPath: "/run/paperclip/config/bridge.json" }]]);
-    assert.deepEqual(content.mcp.agentgateway.command, MCP.agentgateway.command);
-    assert.equal(content.agent.title.disable, true);
-    assert.equal(content.agent.summary.disable, true);
-    assert.equal(content.agent.compaction.disable, true);
-    assert.equal(content.compaction.auto, false);
-  }
-});
-
 test("saved content cannot re-enable auxiliary calls or change staged facade options", () => {
-  const inspection = inspectStagedOpencodeConfig(featureOnDoc());
+  const inspection = inspectStagedOpencodeConfig(featureOnDocWithAliases(["default", "architect"]));
   const env = reconcileOpencodeExecEnv(
     {
       OPENCODE_CONFIG_CONTENT: JSON.stringify({
         model: "agentgateway/default",
         small_model: "agentgateway/default",
         agent: {
-          title: { disable: false, model: "openai/gpt-5.2-codex" },
+          title: { disable: false, model: "agentgateway/default" },
           summary: { disable: false },
           compaction: { disable: false },
-          build: { model: "openai/gpt-5.2-codex", provider: { openai: {} } }
+          build: { model: "agentgateway/architect", provider: { openai: {} } }
         },
         compaction: { auto: true, prune: false }
       })
@@ -288,19 +357,19 @@ test("saved content cannot re-enable auxiliary calls or change staged facade opt
   assert.equal(content.agent.title.model, "agentgateway/default");
   assert.equal(content.agent.summary.disable, true);
   assert.equal(content.agent.compaction.disable, true);
-  assert.equal(content.agent.build.model, "agentgateway/default");
+  assert.equal(content.agent.build.model, "agentgateway/architect");
   assert.equal(content.agent.build.provider, undefined);
   assert.equal(content.compaction.auto, false);
   assert.equal(content.compaction.prune, false);
 });
 
-test("feature-on execute passes reconciled env and auth placeholder to the sandbox", async () => {
+test("feature-on execute passes reconciled env and supports an authorized per-run switch", async () => {
   const root = mkdtempSync(join(tmpdir(), "pc-opencode-llm-"));
   const agentId = "11111111-1111-4111-8111-111111111111";
   const configDir = join(root, "agents", agentId, "config");
   mkdirSync(configDir, { recursive: true, mode: 0o755 });
   mkdirSync(join(root, "agents", agentId, "secrets"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(configDir, "opencode.json"), JSON.stringify(featureOnDoc()));
+  writeFileSync(join(configDir, "opencode.json"), JSON.stringify(featureOnDocWithAliases(["default", "quartz"])));
   const params = {
     driverKey: "paperclip-podman",
     companyId: "company-1",
@@ -319,7 +388,7 @@ test("feature-on execute passes reconciled env and auth placeholder to the sandb
       command: "/usr/local/bin/opencode",
       args: ["run", "ping"],
       env: {
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "openai/gpt-5.2-codex", provider: { openai: { options: { apiKey: "sk" } } } }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/quartz", provider: { openai: { options: { apiKey: "sk" } } } }),
         OPENAI_API_KEY: "sk"
       },
       timeoutMs: 5000
@@ -332,8 +401,44 @@ test("feature-on execute passes reconciled env and auth placeholder to the sandb
     assert.equal(exec.options.env.OPENCODE_AUTH_CONTENT, OPENCODE_AUTH_CONTENT);
     assert.equal(exec.options.env.OPENAI_API_KEY, undefined);
     const content = JSON.parse(exec.options.env.OPENCODE_CONFIG_CONTENT);
-    assert.equal(content.model, "agentgateway/default");
+    assert.equal(content.model, "agentgateway/quartz");
     assert.deepEqual(Object.keys(content.provider), ["agentgateway"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("feature-on execute rejects an unauthorized alias switch before running the command", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pc-opencode-llm-deny-"));
+  const agentId = "22222222-2222-4222-8222-222222222222";
+  const configDir = join(root, "agents", agentId, "config");
+  mkdirSync(configDir, { recursive: true, mode: 0o755 });
+  mkdirSync(join(root, "agents", agentId, "secrets"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(configDir, "opencode.json"), JSON.stringify(featureOnDocWithAliases(["default"])));
+  const params = {
+    driverKey: "paperclip-podman",
+    companyId: "company-1",
+    environmentId: "environment-1",
+    config: { ...VALID_CONFIG, runtimeDir: root },
+    runId: "run-opencode-llm-deny",
+    agentId
+  };
+  const fake = new FakePodman();
+  const plugin = createPodmanPlugin({ podmanRunner: fake.runner(), hostFacts: createFakeHostFacts() });
+  try {
+    const lease = await plugin.definition.onEnvironmentAcquireLease(params);
+    await assert.rejects(
+      () => plugin.definition.onEnvironmentExecute({
+        ...params,
+        lease: { providerLeaseId: lease.providerLeaseId, metadata: lease.metadata },
+        command: "/usr/local/bin/opencode",
+        args: ["run", "ping"],
+        env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: "agentgateway/quartz" }) },
+        timeoutMs: 5000
+      }),
+      (error: unknown) => error instanceof Error && error.code === "agent_opencode_config_invalid"
+    );
+    assert.equal(fake.calls.filter((call) => call.argv[1] === "exec").length, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

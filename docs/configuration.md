@@ -36,9 +36,13 @@ operator-owned; shell-like or relative paths are refused.
 Managed sessions load the staged `opencode.json` via `OPENCODE_CONFIG` and
 Paperclip's later-merged `OPENCODE_CONFIG_CONTENT`. Feature-off keeps the
 v1.1.4 MCP-only behavior. When the staged config enables the `agentgateway`
-model facade, the adapter reconciles both layers to the identity's selected
-managed alias and strips direct providers, credentials and plugin overrides.
-See [opencode-model-enrollment.md](opencode-model-enrollment.md).
+model facade, its model keys are the identity's authorized alias set and its
+`model` is the identity default selection. The adapter keeps that default when
+no selection is supplied, allows `OPENCODE_CONFIG_CONTENT`, `OPENCODE_MODEL`
+and agent/mode selections only among the staged authorized aliases, rejects
+unregistered aliases, wildcards and arbitrary providers, and strips direct
+providers, credentials and plugin overrides. See
+[opencode-model-enrollment.md](opencode-model-enrollment.md).
 
 ## Refused options
 
