@@ -14,10 +14,16 @@ files=(
   "$here/build.sh"
   "$here/pin-profile.mjs"
   "$here/check-build-lock.mjs"
+  "$here/tools.json"
+  "$here/runtime-tools.mjs"
+  "$here/install-runtime-tools.mjs"
+  "$here/check-runtime-tools.mjs"
   "$here/build.lock"
   "$here/README.md"
   "$here/../docs/runtime-image.md"
   "$here/../environment-plugin/src/config.js"
+  "$here/../.github/scripts/tool-release-tools.mjs"
+  "$here/../.github/workflows/promote-tool-release.yml"
 )
 
 fail=0

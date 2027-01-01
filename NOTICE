@@ -16,8 +16,15 @@ or is built from:
   ca-certificates.
 - OpenCode CLI (`opencode-linux-x64-musl` 1.18.34), distributed under its own
   upstream license.
-- keycloak-mcp-helper 1.0.0, installed from its separately verified canonical
+- keycloak-mcp-helper 1.1.2, installed from its separately verified canonical
   release candidate at `/opt/keycloak-mcp-helper/`; see that project's LICENSE.
+- Declared runtime tools from `image/tools.json` (currently ripwire 0.7.3 from
+  `redhat-et/ripwire`), installed from their pinned upstream release assets;
+  see each tool's upstream LICENSE.
+- Generic glibc compatibility libraries from pinned Ubuntu 24.04 packages
+  (`libc6`, `libstdc++6`, `libgcc-s1`), used to run glibc-linked tool assets on
+  the musl base; see their upstream LGPL/GPL-with-GCC-runtime-exception
+  licenses.
 
 The plugin's runtime dependency closure is pinned by
 `environment-plugin/package-lock.json` (`@paperclipai/plugin-sdk`,

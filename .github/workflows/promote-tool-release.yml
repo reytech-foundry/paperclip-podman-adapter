@@ -1,0 +1,301 @@
+name: Promote runtime tool release
+
+on:
+  repository_dispatch:
+    types:
+      - tool-release-published
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+    inputs:
+      tool:
+        description: "Manifest tool name; empty reconciles every declared tool"
+        required: false
+        default: ""
+        type: string
+      tag:
+        description: "Optional pinned published release tag (vX.Y.Z); requires tool"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-tool-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan runtime tools to reconcile
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out adapter main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Validate trigger payload and build the tool matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          INPUT_TOOL: ${{ inputs.tool }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/tool-plan"
+          mkdir -p "$work"
+          printf '%s' "$DISPATCH_PAYLOAD" > "$work/payload.json"
+          node .github/scripts/tool-release-tools.mjs plan \
+            --manifest image/tools.json \
+            --event-name "$EVENT_NAME" \
+            --dispatch-payload "$work/payload.json" \
+            --input-tool "$INPUT_TOOL" \
+            --input-tag "$INPUT_TAG" \
+            --out "$work/plan.json"
+          matrix="$(jq -c '{include: .tools}' "$work/plan.json")"
+          test "$matrix" != '{"include":[]}'
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  sync:
+    name: Verify ${{ matrix.name }} and open or update one tool-sync PR
+    needs: plan
+    if: ${{ needs.plan.outputs.matrix != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+    steps:
+      - name: Mint scoped App token for adapter PR updates
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Check out adapter main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Resolve and download the published tool release assets
+        id: release
+        env:
+          TOOL: ${{ matrix.name }}
+          SOURCE_REPOSITORY: ${{ matrix.source_repository }}
+          REQUESTED_TAG: ${{ matrix.requested_tag }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/tool-sync"
+          mkdir -p "$work/assets"
+          # Manifest tools are public GitHub releases in other repositories, so
+          # the adapter-scoped GITHUB_TOKEN cannot read them. Read release
+          # metadata and assets unauthenticated and keep every fail-closed check.
+          curl --fail --silent --show-error --location --retry 3 \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            --output "$work/releases.json" \
+            "https://api.github.com/repos/${SOURCE_REPOSITORY}/releases?per_page=100"
+          node .github/scripts/tool-release-tools.mjs select-release \
+            --manifest image/tools.json \
+            --tool "$TOOL" \
+            --releases "$work/releases.json" \
+            --requested-tag "$REQUESTED_TAG" \
+            --out "$work/selected.json"
+          tag="$(jq -r '.tag' "$work/selected.json")"
+          asset="$(jq -r '.asset_name' "$work/selected.json")"
+          checksum_asset="$(jq -r '.checksum_asset_name' "$work/selected.json")"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$work/assets/$asset" \
+            "https://github.com/${SOURCE_REPOSITORY}/releases/download/${tag}/${asset}"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$work/assets/$checksum_asset" \
+            "https://github.com/${SOURCE_REPOSITORY}/releases/download/${tag}/${checksum_asset}"
+          test -s "$work/assets/$asset"
+          test -s "$work/assets/$checksum_asset"
+          {
+            echo "WORK=$work"
+            echo "TAG=$tag"
+            echo "ASSET=$asset"
+            echo "CHECKSUM_ASSET=$checksum_asset"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify checksum, version and update the pinned tool entry
+        id: update
+        env:
+          WORK: ${{ steps.release.outputs.WORK }}
+          TOOL: ${{ matrix.name }}
+          TAG: ${{ steps.release.outputs.TAG }}
+        run: |
+          set -euo pipefail
+          cp image/tools.json "$WORK/before-tools.json"
+          node .github/scripts/tool-release-tools.mjs verify-and-update \
+            --manifest image/tools.json \
+            --tool "$TOOL" \
+            --tag "$TAG" \
+            --assets-dir "$WORK/assets" \
+            --release-json "$WORK/selected.json" \
+            --out-manifest image/tools.json \
+            --verified-out "$WORK/verified.json"
+          cp image/tools.json "$WORK/after-tools.json"
+          changed="$(jq -r '.changed' "$WORK/verified.json")"
+          version="$(jq -r '.version' "$WORK/verified.json")"
+          {
+            echo "CHANGED=$changed"
+            echo "VERSION=$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Report already synchronized tool
+        if: ${{ steps.update.outputs.CHANGED != 'true' }}
+        env:
+          TOOL: ${{ matrix.name }}
+          VERSION: ${{ steps.update.outputs.VERSION }}
+        run: echo "tool ${TOOL} ${VERSION} is already synchronized in the reviewed manifest; no PR change"
+
+      - name: Install rootless Podman, buildah and skopeo
+        if: ${{ steps.update.outputs.CHANGED == 'true' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y podman buildah skopeo
+          if ! grep -q "^${USER}:" /etc/subuid 2>/dev/null; then
+            echo "${USER}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
+            echo "${USER}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          podman info --format 'rootless={{.Host.Security.Rootless}}'
+
+      - name: Rebuild the runtime image from the verified tool candidate
+        if: ${{ steps.update.outputs.CHANGED == 'true' }}
+        env:
+          WORK: ${{ steps.release.outputs.WORK }}
+          ASSET: ${{ steps.release.outputs.ASSET }}
+          TOOL: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          cp image/build.lock "$WORK/before-build.lock"
+          before_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
+          echo "BEFORE_DIGEST=$before_digest" >> "$GITHUB_ENV"
+          adapter_version="$(sed -n 's/^IMAGE_VERSION=//p' image/pins.env | head -n1)"
+          if ! [[ "$adapter_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::adapter IMAGE_VERSION is not a plain X.Y.Z version: $adapter_version"
+            exit 1
+          fi
+          adapter_tag="v${adapter_version}"
+          tool_env="RUNTIME_TOOL_FILE_$(printf '%s' "$TOOL" | tr '[:lower:]-' '[:upper:]_' | tr -cd 'A-Z0-9_')"
+          export "${tool_env}=$WORK/assets/$ASSET"
+          bash image/build.sh --stage-base
+          bash image/build.sh --build --tag "$adapter_tag"
+          after_digest="$(sed -n 's/^digest=//p' image/build.lock | head -n1)"
+          if ! [[ "$after_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::rebuilt image has no valid digest: $after_digest"
+            exit 1
+          fi
+          bash image/build.sh --pin-profile "$after_digest"
+          node .github/scripts/release-tools.mjs assert-state \
+            --repo-root . \
+            --version "$adapter_version" \
+            --tag "$adapter_tag" \
+            --source-sha "$(git rev-parse HEAD)" \
+            --short-sha "$(git rev-parse --short=12 HEAD)"
+          node .github/scripts/tool-release-tools.mjs restore-lock-markers \
+            --lock image/build.lock
+          cp image/build.lock "$WORK/after-build.lock"
+          echo "AFTER_DIGEST=$after_digest" >> "$GITHUB_ENV"
+
+      - name: Run adapter host-independent checks on the synchronized tree
+        if: ${{ steps.update.outputs.CHANGED == 'true' }}
+        run: |
+          set -euo pipefail
+          node --test image/offline.test.mjs
+          node --test .github/scripts/slsa-provenance.test.mjs
+          node --test .github/scripts/release-tools.test.mjs
+          node --test .github/scripts/tool-release-tools.test.mjs
+          bash image/build.sh --verify
+          node .github/scripts/scan-source.mjs --root .
+          (cd environment-plugin && npm ci --ignore-scripts --no-audit --no-fund && npm test)
+
+      - name: Commit the tool synchronization and update one reviewed PR
+        if: ${{ steps.update.outputs.CHANGED == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          WORK: ${{ steps.release.outputs.WORK }}
+          TOOL: ${{ matrix.name }}
+          VERSION: ${{ steps.update.outputs.VERSION }}
+          BEFORE_DIGEST: ${{ env.BEFORE_DIGEST }}
+          AFTER_DIGEST: ${{ env.AFTER_DIGEST }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- image/tools.json image/build.lock environment-plugin/src/config.js; then
+            echo "tool ${TOOL} ${VERSION} is already synchronized in the reviewed manifest; no PR change"
+            exit 0
+          fi
+          git config user.name "reytech-release-automation[bot]"
+          git config user.email "reytech-release-automation[bot]@users.noreply.github.com"
+          git config --local credential.helper '!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'
+          base_sha="$(git rev-parse HEAD)"
+          git add image/tools.json image/build.lock environment-plugin/src/config.js
+          title="$(node .github/scripts/tool-release-tools.mjs title --tool "$TOOL" --version "$VERSION")"
+          git commit -m "$title"
+          head_sha="$(git rev-parse HEAD)"
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName,url --limit 100 > "$WORK/open-prs.json"
+          node .github/scripts/tool-release-tools.mjs select-sync-pr \
+            --prs "$WORK/open-prs.json" \
+            --tool "$TOOL" \
+            --out "$WORK/existing-pr.json"
+          count="$(jq -r '.count' "$WORK/existing-pr.json")"
+          branch="$(jq -r '.branch // empty' "$WORK/existing-pr.json")"
+          pr_number="$(jq -r '.number // empty' "$WORK/existing-pr.json")"
+          if [ "$count" -eq 0 ]; then
+            branch="tool-sync/${TOOL}/v${VERSION}"
+            if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+              branch="tool-sync/${TOOL}/v${VERSION}-${GITHUB_RUN_ID}"
+            fi
+          fi
+          node .github/scripts/tool-release-tools.mjs render-pr-body \
+            --verified "$WORK/verified.json" \
+            --before-manifest "$WORK/before-tools.json" \
+            --after-manifest "$WORK/after-tools.json" \
+            --before-lock "$WORK/before-build.lock" \
+            --after-lock "$WORK/after-build.lock" \
+            --before-digest "$BEFORE_DIGEST" \
+            --after-digest "$AFTER_DIGEST" \
+            --head-sha "$head_sha" \
+            --base-sha "$base_sha" \
+            --out "$WORK/pr-body.md"
+          git push --force origin "HEAD:refs/heads/$branch"
+          if [ -n "$pr_number" ]; then
+            gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$WORK/pr-body.md"
+            echo "updated existing tool-sync PR #$pr_number ($branch)"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+              --title "$title" --body-file "$WORK/pr-body.md"
+            echo "opened new tool-sync PR from $branch"
+          fi
+          echo "No auto-merge and no automatic image release were performed."

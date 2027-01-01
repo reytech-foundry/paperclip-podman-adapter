@@ -93,6 +93,30 @@ RUN set -eux; \
     printf '%s\n' "$out" | grep -q '"code":"CONFIG_MISSING"'; \
     node --input-type=module -e "const p = await import('file:///opt/keycloak-mcp-helper/dist/plugin/opencode-agentgateway-auth.js'); if (typeof p.default?.server !== 'function') process.exit(1);"
 
+# Generic glibc compatibility layer. image/build.sh verifies the pinned runtime
+# packages by sha256 and stages their shared objects side-by-side under
+# /usr/lib/x86_64-linux-gnu with the loader at /lib64/ld-linux-x86-64.so.2, while
+# the musl base and its loader stay untouched. This lets glibc-linked tool
+# assets declared in image/tools.json run offline without a tool-specific
+# Containerfile change.
+COPY glibc/ /
+RUN set -eux; \
+    test -x /lib64/ld-linux-x86-64.so.2; \
+    for lib in libc.so.6 libm.so.6 libpthread.so.0 libgcc_s.so.1 libstdc++.so.6; do \
+      test -s "/usr/lib/x86_64-linux-gnu/$lib"; \
+    done
+
+# Declarative pinned runtime tools. image/build.sh verifies each entry in
+# image/tools.json (checksum + version-check command) and stages the extracted
+# binaries plus this generic installer into the build context. No tool name or
+# version is embedded in this Containerfile: adding a tool is a manifest entry.
+COPY runtime-tools.mjs /tmp/runtime-tools.mjs
+COPY install-runtime-tools.mjs /tmp/install-runtime-tools.mjs
+COPY tools/ /tmp/runtime-tools/
+RUN set -eux; \
+    node /tmp/install-runtime-tools.mjs /tmp/runtime-tools/staged-tools.json /tmp/runtime-tools; \
+    rm -rf /tmp/runtime-tools /tmp/runtime-tools.mjs /tmp/install-runtime-tools.mjs
+
 # The five manifest mount targets must exist as directories so Podman binds a
 # directory, never a file. They are empty; the adapter replaces them at run.
 # All image content is root-owned and world-readable/executable, so the image

@@ -6,8 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, cp, readFile, writeFile, rm, stat } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { chmod, mkdtemp, mkdir, cp, readFile, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,7 +69,9 @@ test("check-build-lock passes on an absent lock and on a valid lock, fails on dr
     ].sort();
     const invHash = createHash("sha256").update(`${inventory.join("\n")}\n`).digest("hex");
     const good = [
+      "# x-release-please-start-version",
       `image=${pins.IMAGE_REPO}:${pins.IMAGE_VERSION}`,
+      "# x-release-please-end",
       `digest=sha256:${"c".repeat(64)}`,
       "image_id=abc",
       "size_bytes=123",
@@ -101,6 +103,18 @@ test("check-build-lock passes on an absent lock and on a valid lock, fails on dr
       failed = true;
     }
     assert.equal(failed, true, "a drifted inventory must fail closed");
+
+    const noMarkers = good
+      .split("\n")
+      .filter((line) => !line.startsWith("# x-release-please-"))
+      .join("\n");
+    const noMarkersPath = join(tmp, "no-markers.lock");
+    await writeFile(noMarkersPath, noMarkers);
+    assert.throws(
+      () => sh("node", [checker, "--lock", noMarkersPath]),
+      /must be surrounded by # x-release-please-start-version/,
+      "a lock without release-please markers must fail closed",
+    );
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -119,6 +133,9 @@ function buildShProgram() {
     'source "$BUILD_SH"',
     "fetch_opencode() { :; }",
     "fetch_helper() { mkdir -p \"$1/helper/dist/bin\" \"$1/helper/dist/plugin\"; : > \"$1/helper/dist/bin/keycloak-mcp-bridge.js\"; : > \"$1/helper/dist/plugin/opencode-agentgateway-auth.js\"; }",
+    "fetch_glibc_runtime() { :; }",
+    "fetch_tools() { :; }",
+    "verify_tools_image() { :; }",
     "podman() {",
     '  case "$1" in',
     "    image)",
@@ -197,6 +214,12 @@ test("build.sh EXIT trap keeps a successful build at exit 0 and removes the temp
     assert.doesNotMatch(r.stderr, /unbound variable/);
     assert.equal(existsSync(ctx), false, "temp context must be removed on success");
     assert.equal(existsSync(lockFile), true, "build.lock must be written on success");
+    const writtenLock = await readFile(lockFile, "utf8");
+    assert.match(
+      writtenLock,
+      /# x-release-please-start-version\nimage=.*\n# x-release-please-end\n/,
+      "build.lock must keep the release-please markers around the image line",
+    );
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
@@ -274,6 +297,15 @@ test("plugin pin, image lock, package, manifest and pins agree", () => {
   assert.equal(manifest.id, "paperclip.podman-environment");
   assert.equal(manifest.environmentDrivers[0].driverKey, "paperclip-podman");
   assert.equal(lock.image, `${pins.IMAGE_REPO}:v${pkg.version}`);
+});
+
+test("build.lock keeps release-please markers around the image line", async () => {
+  const raw = await readFile(resolve(here, "build.lock"), "utf8");
+  assert.match(
+    raw,
+    /^# x-release-please-start-version\nimage=.*\n# x-release-please-end\n/m,
+    "Release Please generic updater needs the markers around image= in image/build.lock",
+  );
 });
 
 test("helper lock agrees with pins and installed inventory", () => {
@@ -376,6 +408,148 @@ test("build.sh --pin-profile loads IMAGE_REPO from pins in a clean environment",
   }
 });
 
+test("runtime tools manifest pins ripwire 0.7.3 and declarative generic checks pass", async () => {
+  const tools = JSON.parse(await readFile(resolve(here, "tools.json"), "utf8"));
+  assert.equal(tools.schema_version, 1);
+  const ripwire = tools.tools.find((tool) => tool.name === "ripwire");
+  assert.ok(ripwire, "ripwire must be the first declared runtime tool");
+  assert.equal(ripwire.version, "0.7.3");
+  assert.equal(ripwire.source_repository, "redhat-et/ripwire");
+  assert.equal(
+    ripwire.source_url,
+    "https://github.com/redhat-et/ripwire/releases/download/v0.7.3/ripwire-0.7.3-linux-x64.tar.gz",
+  );
+  assert.equal(ripwire.sha256, "96d9d14467af645f0d1183a19b52b71292d02b59e28fbcac1cd6c508c07df14b");
+  assert.equal(ripwire.install_path, "/usr/local/bin/ripwire");
+  assert.equal(ripwire.version_check, "ripwire --version");
+  const out = sh("node", [
+    resolve(here, "check-runtime-tools.mjs"),
+    "--manifest", resolve(here, "tools.json"),
+    "--lock", resolve(here, "build.lock"),
+  ]);
+  assert.match(out, /0 failed/);
+  assert.match(out, /runtime-tool ripwire 0\.7\.3/);
+});
+
+test("glibc compatibility layer is generic, pinned by sha256 and needs no tool name", async () => {
+  const cf = await readFile(resolve(here, "Containerfile"), "utf8");
+  const build = await readFile(resolve(here, "build.sh"), "utf8");
+  assert.ok(cf.includes("COPY glibc/ /"));
+  assert.ok(cf.includes("test -x /lib64/ld-linux-x86-64.so.2"));
+  for (const key of [
+    "GLIBC_RUNTIME_LIBC6_URL",
+    "GLIBC_RUNTIME_LIBC6_SHA256",
+    "GLIBC_RUNTIME_LIBGCC_URL",
+    "GLIBC_RUNTIME_LIBGCC_SHA256",
+    "GLIBC_RUNTIME_LIBSTDCXX_URL",
+    "GLIBC_RUNTIME_LIBSTDCXX_SHA256",
+  ]) {
+    assert.match(
+      pins[key] ?? "",
+      key.endsWith("_URL") ? /^https:\/\/[A-Za-z0-9./_%+~-]+\.deb$/ : /^[0-9a-f]{64}$/,
+    );
+    assert.ok(build.includes(key), `build.sh must verify ${key}`);
+  }
+  assert.ok(build.includes("dpkg-deb -x"));
+  const tools = JSON.parse(await readFile(resolve(here, "tools.json"), "utf8"));
+  for (const tool of tools.tools) {
+    assert.doesNotMatch(cf, new RegExp(tool.name), "glibc layer must not name a tool");
+    assert.doesNotMatch(build, new RegExp(tool.name), "glibc layer must not name a tool");
+  }
+  assert.match(lock.glibc_runtime_libc6_sha256 ?? "", /^[0-9a-f]{64}$/);
+});
+
+test("runtime tools stage/install are generic and fail closed on checksum or version mismatch", async () => {
+  const tmp = await mkdtemp(join(tmpdir(), "pc-tools-"));
+  try {
+    const makeArchive = async (dirName, binaryName, version, outputVersion) => {
+      const base = join(tmp, dirName);
+      const top = `${binaryName}-${version}-linux-x64`;
+      const src = join(base, "src");
+      await mkdir(join(src, top), { recursive: true });
+      const binary = join(src, top, binaryName);
+      await writeFile(binary, `#!/bin/sh\necho "${binaryName} ${outputVersion}"\n`);
+      await chmod(binary, 0o755);
+      const archive = join(base, `${top}.tar.gz`);
+      execFileSync("tar", ["-czf", archive, "-C", src, top]);
+      const digest = createHash("sha256").update(await readFile(archive)).digest("hex");
+      return { archive, digest };
+    };
+    const manifestFor = (version, digest) => ({
+      schema_version: 1,
+      tools: [
+        {
+          name: "faketool",
+          version,
+          source_repository: "fixture-owner/faketool",
+          source_url: `https://github.com/fixture-owner/faketool/releases/download/v${version}/faketool-${version}-linux-x64.tar.gz`,
+          sha256: digest,
+          install_path: "/usr/local/bin/faketool",
+          version_check: "faketool --version",
+        },
+      ],
+    });
+
+    const good = await makeArchive("good", "faketool", "1.2.3", "1.2.3");
+    const manifestFile = join(tmp, "tools.json");
+    await writeFile(manifestFile, `${JSON.stringify(manifestFor("1.2.3", good.digest), null, 2)}\n`);
+    const stageDir = join(tmp, "stage");
+    const staged = sh("node", [
+      resolve(here, "runtime-tools.mjs"),
+      "stage", "--manifest", manifestFile, "--out", stageDir, "--file", `faketool=${good.archive}`,
+    ]);
+    assert.match(staged, /runtime-tool: staged faketool 1\.2\.3/);
+    const installRoot = join(tmp, "root");
+    const installed = sh("node", [
+      resolve(here, "install-runtime-tools.mjs"),
+      join(stageDir, "staged-tools.json"), stageDir, "--root", installRoot,
+    ]);
+    assert.match(installed, /runtime-tool: faketool 1\.2\.3 -> \/usr\/local\/bin\/faketool/);
+    const installedBin = join(installRoot, "usr/local/bin/faketool");
+    assert.ok(statSync(installedBin).isFile());
+    assert.notEqual(statSync(installedBin).mode & 0o111, 0, "installed tool must be executable");
+    const containerfile = await readFile(resolve(here, "Containerfile"), "utf8");
+    assert.doesNotMatch(containerfile, /faketool/, "adding a manifest entry must not require Containerfile edits");
+
+    const badChecksumManifest = join(tmp, "bad-checksum.json");
+    await writeFile(
+      badChecksumManifest,
+      `${JSON.stringify(manifestFor("1.2.3", "0".repeat(64)), null, 2)}\n`,
+    );
+    const checksumRun = spawnSync(
+      "node",
+      [
+        resolve(here, "runtime-tools.mjs"),
+        "stage", "--manifest", badChecksumManifest, "--out", join(tmp, "bad-stage-a"),
+        "--file", `faketool=${good.archive}`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(checksumRun.status, 0, "a checksum mismatch must fail the build");
+    assert.match(`${checksumRun.stdout}${checksumRun.stderr}`, /checksum mismatch/);
+
+    const wrongVersion = await makeArchive("wrong-version", "faketool", "1.2.3", "9.9.9");
+    const wrongVersionManifest = join(tmp, "wrong-version.json");
+    await writeFile(
+      wrongVersionManifest,
+      `${JSON.stringify(manifestFor("1.2.3", wrongVersion.digest), null, 2)}\n`,
+    );
+    const versionRun = spawnSync(
+      "node",
+      [
+        resolve(here, "runtime-tools.mjs"),
+        "stage", "--manifest", wrongVersionManifest, "--out", join(tmp, "bad-stage-b"),
+        "--file", `faketool=${wrongVersion.archive}`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(versionRun.status, 0, "a version mismatch must fail the build");
+    assert.match(`${versionRun.stdout}${versionRun.stderr}`, /version check output does not report 1\.2\.3/);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 test("deliverable file hashes are computable (evidence input)", async () => {
   const files = [
     "image/Containerfile",
@@ -386,6 +560,10 @@ test("deliverable file hashes are computable (evidence input)", async () => {
     "image/check-containerfile.mjs",
     "image/check-build-lock.mjs",
     "image/check-no-secrets.sh",
+    "image/tools.json",
+    "image/runtime-tools.mjs",
+    "image/install-runtime-tools.mjs",
+    "image/check-runtime-tools.mjs",
     "image/offline.test.mjs",
     "image/README.md",
     "docs/runtime-image.md",
