@@ -81,10 +81,33 @@ function isPlaceholderEmailDomain(domain) {
   return PLACEHOLDER_EMAIL_SUFFIXES.some((suffix) => lowered.endsWith(suffix));
 }
 
+const SYSTEMD_UNIT_SUFFIXES = new Set([
+  "automount",
+  "device",
+  "mount",
+  "path",
+  "scope",
+  "service",
+  "slice",
+  "socket",
+  "swap",
+  "target",
+  "timer",
+]);
+
+function isSystemdUnitReference(token) {
+  const at = token.lastIndexOf("@");
+  if (at <= 0) return false;
+  const unit = token.slice(at + 1).toLowerCase();
+  const dot = unit.lastIndexOf(".");
+  if (dot <= 0 || dot === unit.length - 1) return false;
+  return SYSTEMD_UNIT_SUFFIXES.has(unit.slice(dot + 1));
+}
+
 function tenantFindings(location, line, scope) {
   const findings = [];
   for (const match of line.matchAll(EMAIL_RE)) {
-    if (!isPlaceholderEmailDomain(match[1])) {
+    if (!isPlaceholderEmailDomain(match[1]) && !isSystemdUnitReference(match[0])) {
       findings.push({ location, rule: "tenant-email" });
       break;
     }
