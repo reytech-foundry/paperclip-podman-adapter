@@ -16,7 +16,7 @@
 ARG BASE_IMAGE=node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
 # Dependabot-visible digest-pinned base reference. image/pins.env must carry
 # the exact same digest; image/check-containerfile.mjs fails closed on drift.
-FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 ARG SOURCE_DATE_EPOCH=1767225600
 ARG OPENCODE_VERSION=1.18.34
