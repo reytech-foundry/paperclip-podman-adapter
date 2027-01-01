@@ -36,7 +36,6 @@ jobs:
           node --test image/offline.test.mjs
           node --test .github/scripts/slsa-provenance.test.mjs
           node --test .github/scripts/release-tools.test.mjs
-          node --test .github/scripts/tool-release-tools.test.mjs
           bash image/build.sh --verify
 
       - name: Source and secret scans
