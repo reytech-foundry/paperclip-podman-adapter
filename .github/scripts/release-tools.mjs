@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scanFiles } from "./scan-source.mjs";
+import { validateManifest } from "../../image/runtime-tools.mjs";
 
 const SCRIPT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -362,6 +363,38 @@ export function verifyTrackedKey(repoRoot, relPath, expectedSha) {
 export function validateLockFreshness(repoRoot) {
   const pins = parseFlatEnv(readFileSync(join(repoRoot, "image/pins.env"), "utf8"));
   const lock = parseFlatEnv(readFileSync(join(repoRoot, "image/build.lock"), "utf8"));
+  const toolsManifestPath = join(repoRoot, "image/tools.json");
+  if (!existsSync(toolsManifestPath)) throw new Error("missing image/tools.json runtime tool manifest");
+  const toolsManifestText = readFileSync(toolsManifestPath, "utf8");
+  let toolsManifest;
+  try {
+    toolsManifest = JSON.parse(toolsManifestText);
+  } catch (error) {
+    throw new Error(`image/tools.json is not valid JSON: ${error.message}`);
+  }
+  validateManifest(toolsManifest);
+  const toolsManifestSha256 = createHash("sha256").update(toolsManifestText).digest("hex");
+  if (lock.tools_manifest_sha256 !== toolsManifestSha256) {
+    throw new Error(
+      `stale lock: build.lock tools_manifest_sha256=${lock.tools_manifest_sha256} != image/tools.json ${toolsManifestSha256}`,
+    );
+  }
+  for (const tool of toolsManifest.tools) {
+    const key = tool.name.replace(/[^a-z0-9]/g, "_");
+    for (const [suffix, value] of [
+      ["version", tool.version],
+      ["source_repository", tool.source_repository],
+      ["source_url", tool.source_url],
+      ["sha256", tool.sha256],
+      ["install_path", tool.install_path],
+      ["version_check", tool.version_check],
+    ]) {
+      const lockKey = `tool_${key}_${suffix}`;
+      if (lock[lockKey] !== value) {
+        throw new Error(`stale lock: build.lock ${lockKey}=${lock[lockKey]} != image/tools.json ${value}`);
+      }
+    }
+  }
   const configSrc = readFileSync(join(repoRoot, "environment-plugin/src/config.js"), "utf8");
   const configDigest = configSrc.match(/export const PINNED_IMAGE_DIGEST =\s*\n?\s*"(sha256:[0-9a-f]{64})";/)?.[1];
   const helperKey = verifyTrackedKey(repoRoot, HELPER_KEY_PATH, TRACKED_HELPER_KEY_SHA256);

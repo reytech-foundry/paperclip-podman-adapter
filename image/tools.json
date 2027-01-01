@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "name": "ripwire",
+      "version": "0.7.3",
+      "source_repository": "redhat-et/ripwire",
+      "source_url": "https://github.com/redhat-et/ripwire/releases/download/v0.7.3/ripwire-0.7.3-linux-x64.tar.gz",
+      "sha256": "96d9d14467af645f0d1183a19b52b71292d02b59e28fbcac1cd6c508c07df14b",
+      "install_path": "/usr/local/bin/ripwire",
+      "version_check": "ripwire --version"
+    }
+  ]
+}
