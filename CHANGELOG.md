@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.2.0](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.4...v1.2.0) (2027-01-01)
+
+
+### Features
+
+* **opencode:** allow authorized alias model overrides ([f841c4b](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/f841c4b8e648bcac6dcccc36117016c673750b31))
+* **opencode:** allow authorized alias model overrides (REYA-582) ([c55a859](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/c55a859a543b7df982bca0c5d197f7acaad6c409))
+* **tools:** add tool-release promotion workflow (REYA-587) ([7dfd17c](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/7dfd17c94443203ee6fb52aed54d0b5811b3d156))
+* **tools:** declarative runtime tools and tool-release promotion (REYA-587) ([70f1d7e](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/70f1d7e0c64e672c51c4be7ef6280fbbfb4c57e0))
+* **tools:** declarative runtime tools and tool-release promotion (REYA-587) ([9ba492a](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/9ba492a2a86821197143c3a8f62b9cd16368e8ad))
+* **tools:** declarative runtime tools and tool-release promotion (REYA-587) ([50ad5ba](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/50ad5ba5dfa41a43e57b73744006b7f0e0a10b48))
+
+
+### Bug Fixes
+
+* **tools:** preserve release-please lock markers and guard upstream reads (REYA-587) ([5940d47](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/5940d47bdf8496485929edb1c75a1e6deae1d82e))
+* **tools:** read public upstream releases unauthenticated and restore lock markers (REYA-587) ([2c1757e](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/2c1757e4d41fd50445a2cf40d263e66fa2123891))
+
+
+### Continuous Integration
+
+* **tools:** run tool-release-tools tests (REYA-587) ([0356b87](https://github.com/reytech-foundry/paperclip-podman-adapter/commit/0356b878058eb6abca878ddf9608d9729481232a))
+
 ## [1.1.4](https://github.com/reytech-foundry/paperclip-podman-adapter/compare/v1.1.3...v1.1.4) (2026-12-30)
 
 
